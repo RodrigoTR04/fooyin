@@ -22,7 +22,7 @@
 #include "logmodel.h"
 
 #include <QBasicTimer>
-#include <QWidget>
+#include <QDialog>
 
 #include <queue>
 
@@ -36,7 +36,7 @@ class ExpandedTreeView;
 class SettingsManager;
 class SignalThrottler;
 
-class LogWidget : public QWidget
+class LogWidget : public QDialog
 {
     Q_OBJECT
 
@@ -55,6 +55,8 @@ protected:
     void timerEvent(QTimerEvent* event) override;
 
 private:
+    void updateColumnWidths(int first, int last, bool reset = false);
+    void resetColumnWidths();
     void copySelectedRows() const;
     void copyRows(const QModelIndexList& rows) const;
     void showContextMenu(const QPoint& pos);

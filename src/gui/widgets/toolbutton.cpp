@@ -19,9 +19,16 @@
 
 #include <gui/widgets/toolbutton.h>
 
+#include "style/fooyinstyle.h"
+#include "style/styleutils.h"
+
 #include <gui/guisettings.h>
+#include <gui/iconloader.h>
 #include <utils/settings/settingsmanager.h>
 
+#include <QAction>
+#include <QActionEvent>
+#include <QEvent>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 
@@ -63,7 +70,13 @@ void ToolButton::setStretchEnabled(bool enabled)
 
 void ToolButton::setMenuIndicatorHidden(bool hidden)
 {
-    m_menuIndicatorHidden = hidden;
+    if(std::exchange(m_menuIndicatorHidden, hidden) == hidden) {
+        return;
+    }
+
+    QEvent styleChange{QEvent::StyleChange};
+    changeEvent(&styleChange);
+    updateGeometry();
     update();
 }
 
@@ -82,6 +95,24 @@ void ToolButton::setMaximumIconSize(int size)
     m_maximumSize = size;
 }
 
+void ToolButton::initStyleOption(QStyleOptionToolButton* option) const
+{
+    QToolButton::initStyleOption(option);
+    if(m_menuIndicatorHidden) {
+        option->features &= ~QStyleOptionToolButton::HasMenu;
+    }
+}
+
+void ToolButton::actionEvent(QActionEvent* event)
+{
+    QToolButton::actionEvent(event);
+    if(const auto* action = defaultAction(); action && action->icon().cacheKey() == icon().cacheKey()) {
+        if(const auto name = Gui::themeIconName(action); !name.isEmpty()) {
+            setIcon(Gui::iconFromTheme(name, palette()));
+        }
+    }
+}
+
 void ToolButton::enterEvent(QEnterEvent* event)
 {
     QToolButton::enterEvent(event);
@@ -94,17 +125,14 @@ void ToolButton::paintEvent(QPaintEvent* /*event*/)
     QStyleOptionToolButton opt;
     initStyleOption(&opt);
 
-    const bool checked = opt.state & QStyle::State_On;
-    if(autoRaise() && checked) {
+    const bool checked       = (opt.state & QStyle::State_On);
+    const bool highlightIcon = autoRaise() && checked && !qobject_cast<const FooyinStyle*>(style());
+    if(highlightIcon) {
         opt.state &= ~QStyle::State_On;
 
-        const QColor activeColour = opt.palette.color(QPalette::Active, QPalette::Highlight);
+        const QColor activeColour = opt.palette.color(QPalette::Highlight);
         opt.palette.setColor(QPalette::ButtonText, activeColour);
         opt.palette.setColor(QPalette::WindowText, activeColour);
-    }
-
-    if(m_menuIndicatorHidden) {
-        opt.features &= ~QStyleOptionToolButton::HasMenu;
     }
 
     if(m_stretchEnabled) {
@@ -113,6 +141,14 @@ void ToolButton::paintEvent(QPaintEvent* /*event*/)
         const int baseSize = length - 2 * static_cast<int>((static_cast<double>(m_padding) / 100) * length);
         const int maxSize  = std::clamp(baseSize, m_minimumSize, m_maximumSize);
         opt.iconSize       = {maxSize, maxSize};
+    }
+
+    if(highlightIcon && !opt.icon.isNull()) {
+        const auto mode = !(opt.state & QStyle::State_Enabled) ? QIcon::Disabled
+                        : opt.state & QStyle::State_MouseOver  ? QIcon::Active
+                                                               : QIcon::Normal;
+        opt.icon        = Style::tintedIcon(opt.icon, opt.iconSize, devicePixelRatioF(), mode, QIcon::On,
+                                            opt.palette.color(QPalette::Highlight));
     }
 
     painter.drawComplexControl(QStyle::CC_ToolButton, opt);

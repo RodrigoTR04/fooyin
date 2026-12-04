@@ -79,6 +79,7 @@ constexpr auto ShowBlackKeysKey       = u"Spectrum/ShowBlackKeys";
 constexpr auto ShowTooltipKey         = u"Spectrum/ShowTooltip";
 constexpr auto FillSpectrumKey        = u"Spectrum/FillSpectrum";
 constexpr auto InterpolateKey         = u"Spectrum/Interpolate";
+constexpr auto ClearWhenPausedKey     = u"Spectrum/ClearWhenPaused";
 constexpr auto AxisFontKey            = u"Spectrum/AxisFont";
 constexpr auto ColoursKey             = u"Spectrum/Colours";
 constexpr auto BackgroundKey          = u"Spectrum/Background";
@@ -413,6 +414,7 @@ SpectrumWidget::ConfigData SpectrumWidget::defaultConfig() const
     config.showTooltip        = m_settings->fileValue(ShowTooltipKey, config.showTooltip).toBool();
     config.fillSpectrum       = m_settings->fileValue(FillSpectrumKey, config.fillSpectrum).toBool();
     config.interpolate        = m_settings->fileValue(InterpolateKey, config.interpolate).toBool();
+    config.clearWhenPaused    = m_settings->fileValue(ClearWhenPausedKey, config.clearWhenPaused).toBool();
     config.axisFont           = m_settings->fileValue(AxisFontKey, config.axisFont).toString();
     config.colours            = m_settings->fileValue(ColoursKey, config.colours);
     config.background.loadLayout(QJsonObject::fromVariantMap(m_settings->fileValue(BackgroundKey).toMap()));
@@ -501,6 +503,7 @@ void SpectrumWidget::saveDefaults(const ConfigData& config) const
     m_settings->fileSet(ShowTooltipKey, validated.showTooltip);
     m_settings->fileSet(FillSpectrumKey, validated.fillSpectrum);
     m_settings->fileSet(InterpolateKey, validated.interpolate);
+    m_settings->fileSet(ClearWhenPausedKey, validated.clearWhenPaused);
     m_settings->fileSet(AxisFontKey, validated.axisFont);
     m_settings->fileSet(ColoursKey, validated.colours);
 
@@ -551,6 +554,7 @@ void SpectrumWidget::clearSavedDefaults() const
     m_settings->fileRemove(ShowTooltipKey);
     m_settings->fileRemove(FillSpectrumKey);
     m_settings->fileRemove(InterpolateKey);
+    m_settings->fileRemove(ClearWhenPausedKey);
     m_settings->fileRemove(AxisFontKey);
     m_settings->fileRemove(ColoursKey);
     m_settings->fileRemove(BackgroundKey);
@@ -651,6 +655,7 @@ SpectrumWidget::ConfigData SpectrumWidget::configFromLayout(const QJsonObject& l
     config.showTooltip        = layout.value("ShowTooltip"_L1).toBool(config.showTooltip);
     config.fillSpectrum       = layout.value("FillSpectrum"_L1).toBool(config.fillSpectrum);
     config.interpolate        = layout.value("Interpolate"_L1).toBool(config.interpolate);
+    config.clearWhenPaused    = layout.value("ClearWhenPaused"_L1).toBool(config.clearWhenPaused);
     config.axisFont           = layout.value("AxisFont"_L1).toString(config.axisFont);
     config.background.loadLayout(layout.value("Background"_L1).toObject());
 
@@ -669,7 +674,17 @@ SpectrumWidget::ConfigData SpectrumWidget::configFromLayout(const QJsonObject& l
                 }
             };
 
-            setColour(u"BackgroundColour"_s, Colours::Type::Background);
+            const auto background = layout.value("BackgroundColour"_L1);
+            if(background.isString()) {
+                if(const QColor colour{background.toString()}; colour.isValid()) {
+                    colours.setBackground(colour);
+                }
+            }
+            else if(background.isObject()) {
+                if(const auto brush = readBrushSource(background, QString{})) {
+                    colours.setBackground(*brush);
+                }
+            }
             setColour(u"PeaksColour"_s, Colours::Type::Peaks);
             setColour(u"TextColour"_s, Colours::Type::Text);
             setColour(u"HorizontalGridColour"_s, Colours::Type::HorizontalGrid);
@@ -678,7 +693,12 @@ SpectrumWidget::ConfigData SpectrumWidget::configFromLayout(const QJsonObject& l
             setColour(u"WhiteKeyColour"_s, Colours::Type::WhiteKey);
             setColour(u"BlackKeyColour"_s, Colours::Type::BlackKey);
 
-            if(const QJsonValue value = layout.value("BarGradientColours"_L1); value.isArray()) {
+            if(layout.contains("BarGradient"_L1)) {
+                if(const auto brush = readBrushSource(layout.value("BarGradient"_L1), QString{})) {
+                    colours.setGradient(*brush);
+                }
+            }
+            else if(const QJsonValue value = layout.value("BarGradientColours"_L1); value.isArray()) {
                 std::vector<QColor> gradient;
                 const QJsonArray array = value.toArray();
                 for(const auto& colourValue : array) {
@@ -687,7 +707,7 @@ SpectrumWidget::ConfigData SpectrumWidget::configFromLayout(const QJsonObject& l
                         gradient.push_back(colour);
                     }
                 }
-                colours.setGradient(gradient);
+                colours.setLegacyGradient(gradient);
             }
             else {
                 std::vector<QColor> gradient;
@@ -699,12 +719,10 @@ SpectrumWidget::ConfigData SpectrumWidget::configFromLayout(const QJsonObject& l
                 if(bottomColour.isValid()) {
                     gradient.push_back(bottomColour);
                 }
-                colours.setGradient(gradient);
+                colours.setLegacyGradient(gradient);
             }
 
-            if(!colours.isEmpty()) {
-                config.colours = QVariant::fromValue(colours);
-            }
+            config.colours = colours.isEmpty() ? QVariant{} : QVariant::fromValue(colours);
         }
         else {
             config.colours = QVariant{};
@@ -753,6 +771,7 @@ void SpectrumWidget::saveConfigToLayout(const ConfigData& config, QJsonObject& l
     layout["ShowTooltip"_L1]         = config.showTooltip;
     layout["FillSpectrum"_L1]        = config.fillSpectrum;
     layout["Interpolate"_L1]         = config.interpolate;
+    layout["ClearWhenPaused"_L1]     = config.clearWhenPaused;
     layout["AxisFont"_L1]            = config.axisFont;
 
     QJsonObject background;
@@ -778,7 +797,8 @@ void SpectrumWidget::saveConfigToLayout(const ConfigData& config, QJsonObject& l
         }
     };
 
-    saveColour(u"BackgroundColour"_s, Colours::Type::Background);
+    const auto& backgroundBrush   = colours.customBackground();
+    layout["BackgroundColour"_L1] = backgroundBrush ? QJsonValue{brushSourceToJson(*backgroundBrush)} : QJsonValue{};
     saveColour(u"PeaksColour"_s, Colours::Type::Peaks);
     saveColour(u"TextColour"_s, Colours::Type::Text);
     saveColour(u"HorizontalGridColour"_s, Colours::Type::HorizontalGrid);
@@ -787,17 +807,13 @@ void SpectrumWidget::saveConfigToLayout(const ConfigData& config, QJsonObject& l
     saveColour(u"WhiteKeyColour"_s, Colours::Type::WhiteKey);
     saveColour(u"BlackKeyColour"_s, Colours::Type::BlackKey);
 
-    const std::vector<QColor>& customGradient = colours.customGradient();
-    if(customGradient.empty()) {
-        layout.remove("BarGradientColours"_L1);
+    if(const auto& customGradient = colours.customGradient()) {
+        layout["BarGradient"_L1] = brushSourceToJson(*customGradient);
     }
     else {
-        QJsonArray gradientColours;
-        for(const QColor& colour : customGradient) {
-            gradientColours.append(colour.name(QColor::HexArgb));
-        }
-        layout["BarGradientColours"_L1] = gradientColours;
+        layout.remove("BarGradient"_L1);
     }
+    layout.remove("BarGradientColours"_L1);
 
     layout.remove("BarTopColour"_L1);
     layout.remove("BarBottomColour"_L1);

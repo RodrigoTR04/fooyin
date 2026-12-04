@@ -45,11 +45,13 @@
 
 class QTimerEvent;
 class QAction;
+class QStyle;
 
 namespace Fooyin {
 class ActionManager;
 class AdvancedSettingsRegistry;
 class Application;
+class ArtworkPaletteController;
 class CoverRepository;
 class ConversionController;
 class Command;
@@ -174,10 +176,12 @@ private:
     void close();
     void changeVolume(double delta) const;
     void mute() const;
-    void setStyle() const;
+    void setStyle();
     void updateColourScheme() const;
     void scheduleThemeUpdate(bool refreshSystemBaseline = false);
     void applyTheme();
+    void updateArtworkPalette();
+    void publishAppStyle(const QPalette& palette);
     void handleSystemThemeChanged();
     bool setIconTheme() const;
     void updateApplicationIcon();
@@ -256,6 +260,7 @@ private:
     std::unique_ptr<AdvancedSettingsRegistry> m_advancedSettingsRegistry;
     CoverRepository* m_coverRepository;
     StatisticsMenu* m_statisticsMenu;
+    ArtworkPaletteController* m_artworkPaletteController;
 
     GuiPluginContext m_guiPluginContext;
 
@@ -288,6 +293,8 @@ private:
     CoverProvider m_coverProvider;
 
     QBasicTimer m_themeUpdateTimer;
+    QPointer<QStyle> m_selectedStyle;
+    QPalette m_themePalette;
     bool m_themeUpdatePending;
     bool m_refreshSystemBaseline;
     bool m_applyingTheme;

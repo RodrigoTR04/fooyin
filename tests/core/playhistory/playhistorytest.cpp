@@ -18,6 +18,7 @@
  */
 
 #include "core/database/dbschema.h"
+#include "core/database/forkschema.h"
 #include "core/database/playhistorydatabase.h"
 #include "core/database/trackdatabase.h"
 
@@ -43,7 +44,7 @@
 
 using namespace Qt::StringLiterals;
 
-constexpr auto CurrentSchemaVersion = 27;
+constexpr auto MainSchemaVersion = 25;
 
 namespace Fooyin::Testing {
 namespace {
@@ -76,8 +77,10 @@ DbConnectionPoolPtr createDbPool(const QString& dbPath)
     EXPECT_TRUE(handler.hasConnection());
 
     DbSchema schema{DbConnectionProvider{pool}};
-    const auto result = schema.upgradeDatabase(CurrentSchemaVersion, u"://dbschema.xml"_s);
+    const auto result = schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s);
     EXPECT_TRUE(result == DbSchema::UpgradeResult::Success || result == DbSchema::UpgradeResult::IsCurrent);
+    const auto forkResult = ForkSchema::upgradeDatabase(DbConnectionProvider{pool});
+    EXPECT_TRUE(forkResult == DbSchema::UpgradeResult::Success || forkResult == DbSchema::UpgradeResult::IsCurrent);
 
     return pool;
 }
@@ -129,6 +132,94 @@ protected:
     DbConnectionPoolPtr m_pool;
     std::optional<DbConnectionHandler> m_handler;
 };
+
+namespace {
+QString settingValue(const DbConnectionPoolPtr& pool, const QString& name)
+{
+    QSqlQuery query{DbConnectionProvider{pool}.db()};
+    query.prepare(u"SELECT Value FROM Settings WHERE Name = :name;"_s);
+    query.bindValue(u":name"_s, name);
+    return query.exec() && query.next() ? query.value(0).toString() : QString{};
+}
+
+bool hasColumn(const DbConnectionPoolPtr& pool, const QString& table, const QString& column)
+{
+    QSqlQuery query{DbConnectionProvider{pool}.db()};
+    query.exec(u"PRAGMA table_info(%1);"_s.arg(table));
+    while(query.next()) {
+        if(query.value(1).toString() == column) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+TEST(PlayHistorySchemaTest, MovesTheRevisionsOfOlderForkBuildsOutOfTheMainSchema)
+{
+    ensureCoreApplication();
+    QTemporaryDir dir;
+
+    DbConnection::DbParams params;
+    params.type     = u"QSQLITE"_s;
+    params.filePath = dir.filePath(u"fooyin.db"_s);
+    auto pool       = DbConnectionPool::create(params, u"fooyin-playhistory-legacy"_s);
+    const DbConnectionHandler handler{pool};
+    const DbConnectionProvider provider{pool};
+
+    // What older builds left behind: the play history tables at main schema revision 27, with no fork versions
+    DbSchema schema{provider};
+    ASSERT_EQ(schema.upgradeDatabase(23, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+    ASSERT_EQ(ForkSchema::upgradeDatabase(provider), DbSchema::UpgradeResult::Success);
+    {
+        QSqlQuery query{provider.db()};
+        ASSERT_TRUE(query.exec(u"DELETE FROM Settings WHERE Name LIKE 'Fork%';"_s));
+        ASSERT_TRUE(query.exec(u"UPDATE Settings SET Value = '27' WHERE Name IN ('SchemaVersion', "
+                               "'LastSchemaVersion', 'MinCompatVersion');"_s));
+        ASSERT_TRUE(query.exec(u"INSERT INTO PlayHistory (Timestamp, Hash, Title) VALUES (1, 'abc', 'Song');"_s));
+    }
+
+    ASSERT_TRUE(ForkSchema::splitLegacyRevisions(provider));
+    EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), u"23"_s);
+    EXPECT_EQ(settingValue(pool, u"ForkSchemaVersion"_s), u"4"_s);
+
+    EXPECT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+    EXPECT_EQ(ForkSchema::upgradeDatabase(provider), DbSchema::UpgradeResult::IsCurrent);
+    EXPECT_TRUE(hasColumn(pool, u"Tracks"_s, u"StatisticsKey"_s));
+    EXPECT_TRUE(hasColumn(pool, u"Libraries"_s, u"ExcludedFiles"_s));
+
+    PlayHistoryDatabase history;
+    history.initialise(provider);
+    ASSERT_EQ(history.all().size(), 1U);
+
+    // Running again leaves the split database alone
+    ASSERT_TRUE(ForkSchema::splitLegacyRevisions(provider));
+    EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), QString::number(MainSchemaVersion));
+}
+
+TEST(PlayHistorySchemaTest, AddsThePlayHistoryToAnUpstreamDatabase)
+{
+    ensureCoreApplication();
+    QTemporaryDir dir;
+
+    DbConnection::DbParams params;
+    params.type     = u"QSQLITE"_s;
+    params.filePath = dir.filePath(u"fooyin.db"_s);
+    auto pool       = DbConnectionPool::create(params, u"fooyin-playhistory-upstream"_s);
+    const DbConnectionHandler handler{pool};
+    const DbConnectionProvider provider{pool};
+
+    DbSchema schema{provider};
+    ASSERT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+
+    ASSERT_TRUE(ForkSchema::splitLegacyRevisions(provider));
+    EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), QString::number(MainSchemaVersion));
+    EXPECT_TRUE(settingValue(pool, u"ForkSchemaVersion"_s).isEmpty());
+
+    EXPECT_EQ(ForkSchema::upgradeDatabase(provider), DbSchema::UpgradeResult::Success);
+    EXPECT_TRUE(hasColumn(pool, u"PlayHistory"_s, u"SourceID"_s));
+    EXPECT_EQ(settingValue(pool, u"ForkSchemaVersion"_s), QString::number(ForkSchema::CurrentVersion));
+}
 
 TEST_F(PlayHistoryTest, RecordsTheMetadataOfAPlayedTrack)
 {
@@ -340,7 +431,7 @@ TEST_F(PlayHistoryTest, FollowsATrackWhenRetaggingChangesItsHash)
 
     tracks.front().setTitle(u"New title"_s);
     ASSERT_NE(tracks.front().hash(), oldHash);
-    ASSERT_TRUE(trackDb.updateTrack(tracks.front()));
+    ASSERT_TRUE(trackDb.updateTracks(tracks));
 
     // Plays from before the retag are still the same track
     const auto data = db.load(0, at(2026, 1, 1));
@@ -368,7 +459,7 @@ TEST_F(PlayHistoryTest, ChangingGenresKeepsListensWithTheTrackAndUpdatesTheirGen
 
     tracks.front().setGenres({u"Jazz"_s, u"Blues"_s});
     ASSERT_EQ(tracks.front().hash(), hash);
-    ASSERT_TRUE(trackDb.updateTrack(tracks.front()));
+    ASSERT_TRUE(trackDb.updateTracks(tracks));
 
     // Still the same track, now counted under its new genres
     const auto data = db.load(0, at(2026, 1, 1));
@@ -402,7 +493,7 @@ TEST_F(PlayHistoryTest, UpdatingATrackLeavesHowEachListenSoundedAlone)
 
     // Updating the copy refreshes the tags, but a listen of the other copy didn't sound like this one
     tracks.front().setGenres({u"Jazz"_s});
-    ASSERT_TRUE(trackDb.updateTrack(tracks.front()));
+    ASSERT_TRUE(trackDb.updateTracks(tracks));
 
     const auto data = db.load(0, at(2026, 1, 1));
     ASSERT_EQ(data.entries.size(), 1U);
@@ -432,7 +523,7 @@ TEST_F(PlayHistoryTest, KeepsTheAlbumOfListensUpToDateWhenOnlyTheAlbumArtistChan
 
     tracks.front().setAlbumArtists({u"New Artist"_s});
     ASSERT_EQ(tracks.front().hash(), hash);
-    ASSERT_TRUE(trackDb.updateTrack(tracks.front()));
+    ASSERT_TRUE(trackDb.updateTracks(tracks));
 
     // So the listen belongs to the same album as the track does now
     const auto data = db.load(0, at(2026, 1, 1));
@@ -461,8 +552,9 @@ TEST_F(PlayHistoryTest, LeavesHistoryAloneWhileAnotherTrackStillHasTheOldHash)
     ASSERT_TRUE(trackDb.storeTracks(tracks));
     ASSERT_TRUE(db.insert(makeEntry(sharedHash, at(2025, 3, 1))));
 
-    tracks.front().setTitle(u"Renamed"_s);
-    ASSERT_TRUE(trackDb.updateTrack(tracks.front()));
+    TrackList renamed{tracks.front()};
+    renamed.front().setTitle(u"Renamed"_s);
+    ASSERT_TRUE(trackDb.updateTracks(renamed));
 
     // Which of the copies the listen was of isn't known, so it stays with the one that still has the old hash
     const auto data = db.load(0, at(2026, 1, 1));

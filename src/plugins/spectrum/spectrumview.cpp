@@ -21,7 +21,7 @@
 
 #include <core/engine/enginecontroller.h>
 #include <core/player/playercontroller.h>
-#include <gui/widgets/gradienteditor.h>
+#include <gui/brushsource.h>
 #include <gui/widgets/widgetbackground.h>
 #include <utils/timeconstants.h>
 
@@ -206,9 +206,7 @@ void SpectrumView::setConfig(const SpectrumWidget::ConfigData& config)
 
     m_session->requestBacklog(1000);
 
-    if(m_updateTimer.isActive()) {
-        startUpdateTimer();
-    }
+    startUpdateTimer();
     if(!m_config.showTooltip) {
         hideToolTip();
     }
@@ -250,7 +248,9 @@ void SpectrumView::paintEvent(QPaintEvent* /*event*/)
 #endif
 
     QPainter painter{this};
-    painter.fillRect(rect(), colours().colour(Colours::Type::Background, palette()));
+    const auto customColours{colours()};
+    painter.fillRect(rect(),
+                     resolveBrush(customColours.backgroundBrush(), palette(), palette().currentColorGroup(), rect()));
     m_background->draw(painter);
     painter.setRenderHint(QPainter::Antialiasing, false);
     paint(painter, rect(), palette());
@@ -306,6 +306,11 @@ void SpectrumView::engineStateChanged(Engine::PlaybackState state)
 
 void SpectrumView::startUpdateTimer()
 {
+    if(m_paused && !m_stopped && !m_config.clearWhenPaused) {
+        m_updateTimer.stop();
+        return;
+    }
+
     m_elapsedTimer.restart();
     m_updateTimer.start(m_config.updateFps, this);
 }
@@ -401,7 +406,7 @@ void SpectrumView::tick()
 
     if(changed) {
         updateDirtyRegion(dirtyRegion);
-        repaintDirtyRegion(dirtyRegion);
+        scheduleUpdate(dirtyRegion);
         refreshToolTip();
     }
 
@@ -566,12 +571,12 @@ void SpectrumView::paint(QPainter& painter, const QRect& rect, const QPalette& p
 
     painter.setPen(Qt::NoPen);
 
-    const QLinearGradient gradient = linearGradient(
-        m_plotRect, m_config.gradientOrientation == GradientOrientation::Vertical ? Qt::Vertical : Qt::Horizontal,
-        customColours.gradient(palette));
+    const auto gradient
+        = resolveBrush(customColours.gradient(palette), palette, QPalette::Active, m_plotRect,
+                       m_config.gradientOrientation == GradientOrientation::Vertical ? Qt::Vertical : Qt::Horizontal);
 
     if(m_config.drawStyle == DrawStyle::Curve) {
-        drawCurveSpectrum(painter, QBrush{gradient});
+        drawCurveSpectrum(painter, gradient);
     }
     else {
         for(size_t index{0}; index < m_barRects.size() && index < m_barHeights.size(); ++index) {
@@ -579,10 +584,10 @@ void SpectrumView::paint(QPainter& painter, const QRect& rect, const QPalette& p
             const int barHeight   = m_barHeights[index];
 
             if(m_config.fillSpectrum) {
-                drawBar(painter, barRect, barHeight, QBrush{gradient});
+                drawBar(painter, barRect, barHeight, gradient);
             }
             else {
-                drawBarOutline(painter, barRect, barHeight, QPen{QBrush{gradient}, 1.0});
+                drawBarOutline(painter, barRect, barHeight, QPen{gradient, 1.0});
             }
         }
     }
@@ -924,10 +929,10 @@ void SpectrumView::updateDirtyRegion(QRegion& dirtyRegion)
     }
 }
 
-void SpectrumView::repaintDirtyRegion(const QRegion& dirtyRegion)
+void SpectrumView::scheduleUpdate(const QRegion& dirtyRegion)
 {
     if(!dirtyRegion.isEmpty()) {
-        repaint(dirtyRegion.boundingRect());
+        update(dirtyRegion.boundingRect());
     }
 }
 

@@ -19,6 +19,7 @@
 
 #include "playlistorganiser.h"
 
+#include "guistyleutils.h"
 #include "playlist/playlistcontroller.h"
 #include "playlist/presetregistry.h"
 #include "playlistorganiserconfigwidget.h"
@@ -26,6 +27,7 @@
 #include "playlistorganisermodel.h"
 
 #include <core/library/musiclibrary.h>
+#include <core/player/playercontroller.h>
 #include <core/playlist/playlist.h>
 #include <core/playlist/playlisthandler.h>
 #include <core/track.h>
@@ -67,6 +69,7 @@ constexpr auto OrganiserLeftScript              = "PlaylistOrganiser/LeftScript"
 constexpr auto OrganiserRightScript             = "PlaylistOrganiser/RightScript";
 constexpr auto OrganiserPlayingTextColour       = "PlaylistOrganiser/PlayingTextColour";
 constexpr auto OrganiserPlayingBackgroundColour = "PlaylistOrganiser/PlayingBackgroundColour";
+constexpr auto OrganiserDoubleClickAction       = "PlaylistOrganiser/DoubleClickAction";
 
 constexpr auto LegacyLeftScript  = "%node_name%$if(%is_group%, \\[%count%\\],)"_L1;
 constexpr auto LegacyRightScript = "$if($not(%is_group%),%count%)"_L1;
@@ -140,6 +143,17 @@ public:
         : QTreeView(parent)
     { }
 
+    void dataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight, const QList<int>& roles) override
+    {
+        if(!roles.empty() && std::ranges::all_of(roles, [](int role) {
+               return role == Qt::ForegroundRole || role == Fooyin::PlaylistOrganiserItem::PlayingBackground;
+           })) {
+            viewport()->update();
+            return;
+        }
+        QTreeView::dataChanged(topLeft, bottomRight, roles);
+    }
+
 protected:
     void mousePressEvent(QMouseEvent* event) override
     {
@@ -173,11 +187,20 @@ QString normaliseColour(const QString& colour)
     return parsedColour.isValid() ? parsedColour.name(QColor::HexArgb) : QString{};
 }
 
-QColor defaultPlayingBackgroundColour()
+std::optional<Fooyin::BrushSource> readPlayingBackgroundBrush(const QJsonValue& value,
+                                                              const std::optional<Fooyin::BrushSource>& fallback = {})
 {
-    QColor colour = QApplication::palette().highlight().color();
-    colour.setAlpha(90);
-    return colour;
+    if(value.isUndefined()) {
+        return fallback;
+    }
+    if(value.isString()) {
+        const QColor colour{value.toString()};
+        return colour.isValid() ? std::optional<Fooyin::BrushSource>{colour} : std::nullopt;
+    }
+    if(const auto brush = Fooyin::readBrushSource(value, QString{})) {
+        return *brush;
+    }
+    return {};
 }
 
 } // namespace
@@ -232,6 +255,7 @@ PlaylistOrganiser::PlaylistOrganiser(ActionManager* actionManager, PlaylistInter
     m_organiserTree->setDefaultDropAction(Qt::MoveAction);
     m_organiserTree->setDropIndicatorShown(true);
     m_organiserTree->setAllColumnsShowFocus(true);
+    m_organiserTree->viewport()->installEventFilter(this);
 
     m_organiserTree->setModel(m_model);
     m_organiserTree->setItemDelegate(new PlaylistOrganiserDelegate(m_organiserTree));
@@ -325,11 +349,18 @@ PlaylistOrganiser::PlaylistOrganiser(ActionManager* actionManager, PlaylistInter
     QObject::connect(m_playlistInteractor->playlistController(), &PlaylistController::playlistsLoaded, this,
                      [this]() { selectCurrentPlaylist(); });
 
-    m_settings->subscribe<Settings::Gui::ResolvedAppStyle>(this, [this]() {
-        applyConfig(m_config);
-        m_organiserTree->doItemsLayout();
-        m_organiserTree->viewport()->update();
-    });
+    m_settings->subscribe<Settings::Gui::ResolvedAppStyle>(
+        this, [this, tracker = Gui::StyleChangeTracker{m_settings->value<Settings::Gui::ResolvedAppStyle>()
+                                                           .value<ResolvedAppStyle>()}](const QVariant& var) mutable {
+            const auto changes = tracker.update(var.value<ResolvedAppStyle>(), {u"QAbstractItemView"_s});
+            if(changes.palette) {
+                applyConfig(m_config);
+                m_organiserTree->viewport()->update();
+            }
+            if(changes.fonts) {
+                m_organiserTree->doItemsLayout();
+            }
+        });
 
     if(m_model->restoreModel(m_settings->fileValue(OrganiserModel).toByteArray())) {
         const auto state = m_settings->fileValue(OrganiserState).toByteArray();
@@ -375,9 +406,9 @@ void PlaylistOrganiser::loadLayoutData(const QJsonObject& layout)
 PlaylistOrganiser::ConfigData PlaylistOrganiser::factoryConfig() const
 {
     return {
-        .displayScript           = PlaylistOrganiserModel::defaultDisplayScript(),
-        .playingTextColour       = {},
-        .playingBackgroundColour = {},
+        .displayScript          = PlaylistOrganiserModel::defaultDisplayScript(),
+        .playingTextColour      = {},
+        .playingBackgroundBrush = {},
     };
 }
 
@@ -395,8 +426,10 @@ PlaylistOrganiser::ConfigData PlaylistOrganiser::defaultConfig() const
     }
 
     config.playingTextColour = normaliseColour(m_settings->fileValue(OrganiserPlayingTextColour, {}).toString());
-    config.playingBackgroundColour
-        = normaliseColour(m_settings->fileValue(OrganiserPlayingBackgroundColour, {}).toString());
+    config.playingBackgroundBrush
+        = readPlayingBackgroundBrush(QJsonValue::fromVariant(m_settings->fileValue(OrganiserPlayingBackgroundColour)));
+    config.doubleClickAction = playlistClickActionFromInt(
+        m_settings->fileValue(OrganiserDoubleClickAction, static_cast<int>(config.doubleClickAction)).toInt());
 
     return config;
 }
@@ -412,7 +445,11 @@ void PlaylistOrganiser::saveDefaults(const ConfigData& config) const
     m_settings->fileRemove(OrganiserLeftScript);
     m_settings->fileRemove(OrganiserRightScript);
     m_settings->fileSet(OrganiserPlayingTextColour, normaliseColour(config.playingTextColour));
-    m_settings->fileSet(OrganiserPlayingBackgroundColour, normaliseColour(config.playingBackgroundColour));
+    m_settings->fileSet(OrganiserPlayingBackgroundColour,
+                        config.playingBackgroundBrush
+                            ? QVariant{brushSourceToJson(*config.playingBackgroundBrush).toVariantMap()}
+                            : QVariant{});
+    m_settings->fileSet(OrganiserDoubleClickAction, static_cast<int>(config.doubleClickAction));
 }
 
 void PlaylistOrganiser::clearSavedDefaults() const
@@ -422,22 +459,19 @@ void PlaylistOrganiser::clearSavedDefaults() const
     m_settings->fileRemove(OrganiserRightScript);
     m_settings->fileRemove(OrganiserPlayingTextColour);
     m_settings->fileRemove(OrganiserPlayingBackgroundColour);
+    m_settings->fileRemove(OrganiserDoubleClickAction);
 }
 
 void PlaylistOrganiser::applyConfig(const ConfigData& config)
 {
-    m_config.displayScript           = config.displayScript;
-    m_config.playingTextColour       = normaliseColour(config.playingTextColour);
-    m_config.playingBackgroundColour = normaliseColour(config.playingBackgroundColour);
+    m_config.displayScript          = config.displayScript;
+    m_config.playingTextColour      = normaliseColour(config.playingTextColour);
+    m_config.playingBackgroundBrush = config.playingBackgroundBrush;
+    m_config.doubleClickAction      = playlistClickActionFromInt(static_cast<int>(config.doubleClickAction));
 
     const QColor playingTextColour{m_config.playingTextColour};
-    QColor playingBackgroundColour{m_config.playingBackgroundColour};
-    if(!playingBackgroundColour.isValid()) {
-        playingBackgroundColour = defaultPlayingBackgroundColour();
-    }
-
     m_model->setDisplayScript(m_config.displayScript);
-    m_model->setColours(playingTextColour, playingBackgroundColour);
+    m_model->setColours(playingTextColour, m_config.playingBackgroundBrush);
 }
 
 PlaylistOrganiser::ConfigData PlaylistOrganiser::configFromLayout(const QJsonObject& layout) const
@@ -458,8 +492,10 @@ PlaylistOrganiser::ConfigData PlaylistOrganiser::configFromLayout(const QJsonObj
     }
 
     config.playingTextColour = normaliseColour(layout.value("PlayingTextColour"_L1).toString(config.playingTextColour));
-    config.playingBackgroundColour
-        = normaliseColour(layout.value("PlayingBackgroundColour"_L1).toString(config.playingBackgroundColour));
+    config.playingBackgroundBrush
+        = readPlayingBackgroundBrush(layout.value("PlayingBackgroundColour"_L1), config.playingBackgroundBrush);
+    config.doubleClickAction = playlistClickActionFromInt(
+        layout.value("DoubleClickAction"_L1).toInt(static_cast<int>(config.doubleClickAction)));
 
     return config;
 }
@@ -468,9 +504,32 @@ void PlaylistOrganiser::saveConfigToLayout(const ConfigData& config, QJsonObject
 {
     layout.remove("LeftScript"_L1);
     layout.remove("RightScript"_L1);
-    layout["DisplayScript"_L1]           = config.displayScript;
-    layout["PlayingTextColour"_L1]       = normaliseColour(config.playingTextColour);
-    layout["PlayingBackgroundColour"_L1] = normaliseColour(config.playingBackgroundColour);
+    layout["DisplayScript"_L1]     = config.displayScript;
+    layout["PlayingTextColour"_L1] = normaliseColour(config.playingTextColour);
+    layout["PlayingBackgroundColour"_L1]
+        = config.playingBackgroundBrush ? QJsonValue{brushSourceToJson(*config.playingBackgroundBrush)} : QJsonValue{};
+    layout["DoubleClickAction"_L1] = static_cast<int>(config.doubleClickAction);
+}
+
+bool PlaylistOrganiser::eventFilter(QObject* watched, QEvent* event)
+{
+    if(watched == m_organiserTree->viewport() && event->type() == QEvent::MouseButtonDblClick
+       && m_config.doubleClickAction != PlaylistClickAction::Rename) {
+        const auto* mouseEvent  = static_cast<QMouseEvent*>(event);
+        const QModelIndex index = m_organiserTree->indexAt(mouseEvent->position().toPoint());
+        if(mouseEvent->button() == Qt::LeftButton && index.isValid()
+           && index.data(PlaylistOrganiserItem::ItemType).toInt() == PlaylistOrganiserItem::PlaylistItem) {
+            if(m_config.doubleClickAction == PlaylistClickAction::Play) {
+                auto* playlist = index.data(PlaylistOrganiserItem::PlaylistData).value<Playlist*>();
+                m_playlistInteractor->playlistController()->changeCurrentPlaylist(playlist);
+                m_playerController->startPlayback(playlist);
+            }
+            event->accept();
+            return true;
+        }
+    }
+
+    return FyWidget::eventFilter(watched, event);
 }
 
 void PlaylistOrganiser::contextMenuEvent(QContextMenuEvent* event)

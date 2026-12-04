@@ -1441,8 +1441,11 @@ bool TrackSelectionControllerPrivate::canWrite(const TrackSelection& selection) 
     writableByExtension.reserve(8);
 
     return std::ranges::all_of(selection.tracks, [this, &writableByExtension](const Track& track) {
-        if(track.hasCue() || track.isInArchive()) {
+        if(track.isInArchive()) {
             return false;
+        }
+        if(track.hasCue()) {
+            return m_audioLoader->canWriteMetadata(track);
         }
 
         const QString extension = track.extension().toLower();
@@ -1926,21 +1929,29 @@ void TrackSelectionController::addAction(QComboBox* box, const QString& text, Tr
 void TrackSelectionController::addStandardActions(QComboBox* box, ActionGroups groups)
 {
     if(groups.testFlag(ActionGroup::Playlist)) {
+        if(box->count() > 0) {
+            box->insertSeparator(box->count());
+        }
         addAction(box, QCoreApplication::translate("TrackSelectionController", "Append to current playlist"),
                   TrackAction::AddCurrentPlaylist);
         addAction(
             box,
             QCoreApplication::translate("TrackSelectionController", "Append to current playlist and play if stopped"),
             TrackAction::AddCurrentPlaylistAndPlayIfStopped);
-        addAction(box, QCoreApplication::translate("TrackSelectionController", "Append to playing playlist"),
-                  TrackAction::AddActivePlaylist);
         addAction(box, QCoreApplication::translate("TrackSelectionController", "Replace current playlist"),
                   TrackAction::SendCurrentPlaylist);
+
+        box->insertSeparator(box->count());
+        addAction(box, QCoreApplication::translate("TrackSelectionController", "Append to playing playlist"),
+                  TrackAction::AddActivePlaylist);
         addAction(box, QCoreApplication::translate("TrackSelectionController", "Create or replace named playlist"),
                   TrackAction::SendNewPlaylist);
     }
 
     if(groups.testFlag(ActionGroup::Queue)) {
+        if(box->count() > 0) {
+            box->insertSeparator(box->count());
+        }
         addAction(box, QCoreApplication::translate("TrackSelectionController", "Add to playback queue"),
                   TrackAction::AddToQueue);
         addAction(box, QCoreApplication::translate("TrackSelectionController", "Add to front of playback queue"),

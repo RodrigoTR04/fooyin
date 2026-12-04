@@ -88,6 +88,7 @@ public:
     [[nodiscard]] MusicLibrary* library() const;
     [[nodiscard]] PendingTrackCoverProvider* pendingTrackCoverProvider() const;
     [[nodiscard]] PlaylistHandler* playlistHandler() const;
+    [[nodiscard]] bool isPlaybackQueueReady() const;
     [[nodiscard]] SettingsManager* settingsManager() const;
     [[nodiscard]] EngineController* engine() const;
     [[nodiscard]] std::shared_ptr<PlaylistLoader> playlistLoader() const;
@@ -98,6 +99,9 @@ public:
     [[nodiscard]] SortingRegistry* sortingRegistry() const;
     [[nodiscard]] DspRegistry* dspRegistry() const;
     [[nodiscard]] DspChainStore* dspChainStore() const;
+
+Q_SIGNALS:
+    void playbackQueueReady();
 
 protected:
     void timerEvent(QTimerEvent* event) override;
@@ -114,6 +118,8 @@ private:
 
     void startSaveTimer();
     void startPlaybackQueueSaveTimer();
+    void restorePlaybackQueue();
+    void finishPlaybackQueueRestore();
     void exportAllPlaylists(bool shutdown);
 
     void loadDatabaseSettings() const;
@@ -143,6 +149,10 @@ private:
 
     std::unique_ptr<PluginManager> m_pluginManager;
     CorePluginContext m_corePluginContext;
+
+    bool m_playbackQueueReady;
+    bool m_playbackQueueChanged;
+    bool m_shuttingDown;
 
     QBasicTimer m_playlistSaveTimer;
     QBasicTimer m_playbackQueueSaveTimer;

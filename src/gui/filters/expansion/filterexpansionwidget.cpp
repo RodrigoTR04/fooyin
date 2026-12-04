@@ -370,17 +370,17 @@ void FilterExpansionWidget::setPreviewArtwork(const QPixmap& artwork, bool show)
     scheduleLayoutUpdate();
 }
 
-void FilterExpansionWidget::setBackground(const BackgroundConfig& config, const QString& colour)
+void FilterExpansionWidget::setBackground(const BackgroundConfig& config, const std::optional<BrushSource>& brush)
 {
-    m_backgroundColour = colour;
+    m_backgroundBrush = brush;
 
     auto background{config};
     background.fadeDuration = 0;
-    if(m_previewMode && background.imageMode == static_cast<int>(BackgroundImageMode::AlbumCover)) {
-        background.imageMode = static_cast<int>(BackgroundImageMode::None);
-    }
     m_background->setConfig(background);
     m_backgroundSource->setConfig(background);
+    if(m_previewMode && background.imageMode == static_cast<int>(BackgroundImageMode::AlbumCover)) {
+        m_background->setPixmap(m_artwork);
+    }
 
     updatePalette();
 }
@@ -610,8 +610,9 @@ void FilterExpansionWidget::paintEvent(QPaintEvent* /*event*/)
 {
     QPainter painter{this};
 
-    const QColor customColour{m_backgroundColour};
-    const QColor background = customColour.isValid() ? customColour : defaultBackgroundColour();
+    const auto group = !isEnabled() ? QPalette::Disabled : isActiveWindow() ? QPalette::Active : QPalette::Inactive;
+    const auto background = m_backgroundBrush ? resolveBrush(*m_backgroundBrush, palette(), group, rect())
+                                              : QBrush{defaultBackgroundColour()};
 
     QPainterPath shape;
     const bool above        = property("expansionAbove").toBool();

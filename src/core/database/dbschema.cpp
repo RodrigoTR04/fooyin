@@ -60,6 +60,11 @@ int readSchemaVersion(const Fooyin::SettingsDatabase& settings, const QString& k
 
 namespace Fooyin {
 DbSchema::DbSchema(const DbConnectionProvider& dbProvider)
+    : DbSchema{dbProvider, {}}
+{ }
+
+DbSchema::DbSchema(const DbConnectionProvider& dbProvider, QString keyPrefix)
+    : m_keyPrefix{std::move(keyPrefix)}
 {
     DbModule::initialise(dbProvider);
     m_settingsDb.initialise(dbProvider);
@@ -67,7 +72,7 @@ DbSchema::DbSchema(const DbConnectionProvider& dbProvider)
 
 int DbSchema::currentVersion() const
 {
-    int version = readSchemaVersion(m_settingsDb, QString::fromLatin1(VersionKey));
+    int version = readSchemaVersion(m_settingsDb, key(VersionKey));
 
     if(version < 0) {
         version = InitialVersion;
@@ -78,7 +83,7 @@ int DbSchema::currentVersion() const
 
 int DbSchema::lastVersion() const
 {
-    const int lastVersion = readSchemaVersion(m_settingsDb, QString::fromLatin1(LastVersionKey));
+    const int lastVersion = readSchemaVersion(m_settingsDb, key(LastVersionKey));
 
     if(lastVersion < 0) {
         return currentVersion();
@@ -89,7 +94,7 @@ int DbSchema::lastVersion() const
 
 int DbSchema::minCompatVersion() const
 {
-    const int minCompatVersion = readSchemaVersion(m_settingsDb, QString::fromLatin1(MinCompatVersionKey));
+    const int minCompatVersion = readSchemaVersion(m_settingsDb, key(MinCompatVersionKey));
 
     if(minCompatVersion < 0) {
         return currentVersion();
@@ -111,12 +116,12 @@ DbSchema::UpgradeResult DbSchema::upgradeDatabase(int targetVersion, const QStri
     }
 
     if(lastVer > currentVer) {
-        m_settingsDb.set(QString::fromLatin1(LastVersionKey), currentVer);
+        m_settingsDb.set(key(LastVersionKey), currentVer);
     }
 
     if(targetVersion == currentVer && lastVer >= targetVersion) {
         if(lastVer > targetVersion) {
-            m_settingsDb.set(QString::fromLatin1(LastVersionKey), targetVersion);
+            m_settingsDb.set(key(LastVersionKey), targetVersion);
         }
         return UpgradeResult::IsCurrent;
     }
@@ -171,7 +176,7 @@ DbSchema::UpgradeResult DbSchema::upgradeDatabase(int targetVersion, const QStri
     }
 
     if(targetVersion != lastVer) {
-        m_settingsDb.set(QString::fromLatin1(LastVersionKey), targetVersion);
+        m_settingsDb.set(key(LastVersionKey), targetVersion);
         TrackDatabase::insertViews(db());
     }
 
@@ -182,6 +187,11 @@ DbSchema::UpgradeResult DbSchema::upgradeDatabase(int targetVersion, const QStri
     }
 
     return UpgradeResult::Success;
+}
+
+QString DbSchema::key(const char* name) const
+{
+    return m_keyPrefix + QString::fromLatin1(name);
 }
 
 bool DbSchema::readSchema(const QString& schemaFilename)
@@ -296,9 +306,9 @@ DbSchema::UpgradeResult DbSchema::applyRevision(int currentRevision, int revisio
     }
 
     if(revisionToApply > currentRevision) {
-        m_settingsDb.set(QString::fromLatin1(VersionKey), revisionToApply);
-        m_settingsDb.set(QString::fromLatin1(LastVersionKey), revisionToApply);
-        m_settingsDb.set(QString::fromLatin1(MinCompatVersionKey), revision.minCompatVersion);
+        m_settingsDb.set(key(VersionKey), revisionToApply);
+        m_settingsDb.set(key(LastVersionKey), revisionToApply);
+        m_settingsDb.set(key(MinCompatVersionKey), revision.minCompatVersion);
         qCInfo(DB_SCHEMA) << "Upgraded DB schema to version" << revisionToApply;
     }
     else {

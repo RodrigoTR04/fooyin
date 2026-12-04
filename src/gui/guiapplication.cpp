@@ -27,6 +27,7 @@
 #include "contextmenuids.h"
 #include "conversion/conversioncontroller.h"
 #include "conversion/convertersettingsstore.h"
+#include "dialog/libraryexclusionsdialog.h"
 #include "dialog/saveplaylistsdialog.h"
 #include "dialog/searchdialog.h"
 #include "filters/filterscripting.h"
@@ -52,7 +53,10 @@
 #include "scripting/scriptcommandhandler.h"
 #include "search/searchcontroller.h"
 #include "search/searchwidget.h"
+#include "style/fooyinstyle.h"
 #include "systemtrayicon.h"
+#include "theme/artworkpalettecontroller.h"
+#include "trackstatisticsdialog.h"
 #include "verification/verificationcontroller.h"
 #include "widgets.h"
 #include "widgets/globalbackgroundcontroller.h"
@@ -98,6 +102,7 @@
 #include <gui/trackselectioncontroller.h>
 #include <gui/widgetprovider.h>
 #include <gui/widgets/elapsedprogressdialog.h>
+#include <gui/widgets/expandedtreeview.h>
 #include <gui/widgets/textinputdialog.h>
 #include <gui/windowcontroller.h>
 #include <utils/actions/actioncontainer.h>
@@ -131,6 +136,7 @@
 #include <QLoggingCategory>
 #include <QMessageBox>
 #include <QMimeDatabase>
+#include <QMouseEvent>
 #include <QPixmapCache>
 #include <QPointer>
 #include <QPushButton>
@@ -228,7 +234,10 @@ std::pair<QString, QString> resolveIconThemes(SettingsManager* settings)
 void applyInitialIconThemes(SettingsManager* settings)
 {
     const auto [primaryTheme, fallbackTheme] = resolveIconThemes(settings);
-    Gui::setThemeIconOverrides(primaryTheme, fallbackTheme);
+    Gui::setThemeIconOverrides(primaryTheme, fallbackTheme,
+                               settings
+                                   && static_cast<IconThemeOption>(settings->value<Settings::Gui::IconTheme>())
+                                          == IconThemeOption::AutoDetect);
 }
 
 Application* prepareCoreForGuiApplication(Application* core)
@@ -285,6 +294,7 @@ GuiApplication::GuiApplication(Application* core)
     , m_advancedSettingsRegistry{std::make_unique<AdvancedSettingsRegistry>(m_settings)}
     , m_coverRepository{new CoverRepository(m_core->audioLoader(), m_core->remoteIoService(), m_settings, this)}
     , m_statisticsMenu{new StatisticsMenu(m_core, m_actionManager, m_coverRepository, this)}
+    , m_artworkPaletteController{new ArtworkPaletteController(m_coverRepository, m_playerController, m_settings, this)}
     , m_guiPluginContext{m_actionManager,
                          m_layoutProvider.get(),
                          m_selectionController.get(),
@@ -301,7 +311,7 @@ GuiApplication::GuiApplication(Application* core)
                          m_coverRepository,
                          &m_playlistInteractor,
                          m_playlistController.get()}
-    , m_logWidget{std::make_unique<LogWidget>(m_settings)}
+    , m_logWidget{std::make_unique<LogWidget>(m_settings, m_mainWindow.get())}
     , m_widgets{new Widgets(m_core, this, m_guiPluginContext, m_mainWindow.get(), &m_playlistInteractor, this)}
     , m_conversionController{new ConversionController(
           m_core->audioLoader(), m_core->audioEncoderRegistry(), m_core->dspRegistry(), m_core->dspChainStore(),
@@ -317,6 +327,7 @@ GuiApplication::GuiApplication(Application* core)
     , m_lookupIdAction{nullptr}
     , m_titleSubscription{nullptr}
     , m_coverProvider{m_coverRepository}
+    , m_selectedStyle{nullptr}
     , m_themeUpdatePending{false}
     , m_refreshSystemBaseline{false}
     , m_applyingTheme{false}
@@ -331,6 +342,9 @@ GuiApplication::GuiApplication(Application* core)
     m_logWidget->restoreState(stateSettings);
 
     m_coverRepository->setPendingTrackCoverProvider(m_core->pendingTrackCoverProvider());
+
+    QObject::connect(m_artworkPaletteController, &ArtworkPaletteController::paletteChanged, this,
+                     &GuiApplication::updateArtworkPalette);
 
     m_guiPluginContext.conversionService = m_conversionController;
     QObject::connect(m_conversionController, &ConversionController::convertedFilesReady, this,
@@ -366,6 +380,7 @@ void GuiApplication::shutdown()
     m_actionManager->saveSettings();
     m_editableLayout->saveLayout();
     m_editableLayout.reset();
+    m_logWidget.reset();
     m_mainWindow.reset();
     m_playlistController.reset();
 }
@@ -389,7 +404,10 @@ void GuiApplication::openFiles(const QList<QUrl>& files)
 
 void GuiApplication::savePlaylist(const UId& playlistId) const
 {
-    savePlaylistToFile(m_playlistHandler->playlistById(playlistId));
+    // Let QMenu finish activating the action before opening a native dialog (QTBUG-106718)
+    QMetaObject::invokeMethod(
+        m_mainWindow.get(), [this, playlistId]() { savePlaylistToFile(m_playlistHandler->playlistById(playlistId)); },
+        Qt::QueuedConnection);
 }
 
 void GuiApplication::setVolume(const double volume) const
@@ -660,6 +678,14 @@ CoverRepository* GuiApplication::coverRepository() const
 
 bool GuiApplication::eventFilter(QObject* watched, QEvent* event)
 {
+    if(event->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+        if(auto* view = qobject_cast<ExpandedTreeView*>(watched->parent()); view && watched == view->viewport()) {
+            const FySettings settings;
+            view->setSelectionRubberBandEnabled(
+                settings.value(Settings::Gui::Internal::SelectionRubberBand, true).toBool());
+        }
+    }
+
     if(event->type() == QEvent::Polish) {
         if(auto* editor = qobject_cast<QWidget*>(watched); qobject_cast<QComboBox*>(editor)
                                                            || qobject_cast<QLineEdit*>(editor)
@@ -829,6 +855,8 @@ void GuiApplication::setupConnections()
     m_settings->subscribe<Settings::Gui::RatingHalfStarSymbol>(this, &GuiApplication::updateWindowTitle);
     m_settings->subscribe<Settings::Gui::RatingEmptyStarSymbol>(this, &GuiApplication::updateWindowTitle);
 
+    QObject::connect(&m_playlistInteractor, &PlaylistInteractor::editAutoPlaylistRequested, this,
+                     &GuiApplication::editAutoPlaylist);
     QObject::connect(m_playerController, &PlayerController::currentTrackChanged, this,
                      &GuiApplication::updateWindowTitle);
     QObject::connect(m_selectionController.get(), &TrackSelectionController::actionExecuted, m_playlistController.get(),
@@ -910,6 +938,12 @@ void GuiApplication::setupConnections()
     m_settings->subscribe<Settings::Gui::ApplicationIcon>(this, &GuiApplication::updateApplicationIcon);
     m_settings->subscribe<Settings::Gui::CustomApplicationIcon>(this, &GuiApplication::updateApplicationIcon);
     m_settings->subscribe<Settings::Gui::CustomTheme>(this, [this]() {
+        const auto theme      = m_settings->value<Settings::Gui::CustomTheme>().value<FyTheme>();
+        const auto appearance = resolveThemeAppearance(theme.appearance).value_or(ThemeAppearance{});
+        if(const auto* style = qobject_cast<const FooyinStyle*>(QApplication::style());
+           style && style->appearance() != appearance) {
+            setStyle();
+        }
         scheduleThemeUpdate();
         if(setIconTheme()) {
             QPixmapCache::clear();
@@ -1334,6 +1368,54 @@ void GuiApplication::registerActions()
     m_selectionController->registerTrackContextSeparator(this, TrackContextMenuArea::Track,
                                                          Constants::Menus::Context::Tagging,
                                                          Constants::Menus::Context::TaggingLookupSeparator);
+
+    m_selectionController->registerTrackContextSubmenu(
+        this, TrackContextMenuArea::Track, Constants::Menus::Context::TrackSelection,
+        ContextMenuIds::TrackSelection::Library, tr("Library"), Constants::Menus::Context::TrackFinalSeparator);
+
+    const auto canExclude = [](const TrackSelection& selection) {
+        return std::ranges::any_of(selection.tracks, &Track::isInLibrary);
+    };
+
+    const auto registerExclusion
+        = [this, canExclude](const QString& text, const QString& description, const Id& id, bool folders) {
+              auto* exclude = new QAction(text, this);
+              exclude->setStatusTip(description);
+
+              Context context{Constants::Context::TrackSelection};
+              context.append(Constants::Context::Global);
+
+              auto* command = m_actionManager->registerAction(exclude, id, context);
+              command->setCategories({tr("Tracks"), tr("Library")});
+              command->setDescription(description);
+
+              m_selectionController->setSelectionActionValidator(exclude, canExclude);
+
+              const auto updateExclude = [this, exclude, canExclude]() {
+                  const auto* selection = m_selectionController->selectedSelection();
+                  exclude->setEnabled(selection && canExclude(*selection));
+              };
+
+              updateExclude();
+              QObject::connect(m_selectionController.get(), &TrackSelectionController::selectionChanged, exclude,
+                               updateExclude);
+              QObject::connect(exclude, &QAction::triggered, this, [this, folders]() {
+                  LibraryExclusionsDialog::excludeTracks(m_selectionController->selectedTracks(), m_core->library(),
+                                                         m_core->libraryManager(), m_mainWindow.get(), folders);
+              });
+              m_selectionController->registerTrackContextAction(
+                  this, TrackContextMenuArea::Track, ContextMenuIds::TrackSelection::Library, id, text,
+                  [exclude, canExclude](QMenu* menu, const TrackSelection& selection) {
+                      if(canExclude(selection)) {
+                          menu->addAction(exclude);
+                      }
+                  });
+          };
+    registerExclusion(tr("Exclude files…"), tr("Exclude the selected files from their libraries"),
+                      Constants::Actions::ExcludeFromLibrary, false);
+    registerExclusion(tr("Exclude containing folders…"),
+                      tr("Exclude the selected tracks’ folders and their subfolders"),
+                      Constants::Actions::ExcludeFoldersFromLibrary, true);
 }
 
 void GuiApplication::rescanTracks(const TrackList& tracks, bool onlyModified) const
@@ -1655,6 +1737,20 @@ void GuiApplication::setupUtilitiesMenu()
     m_selectionController->registerTrackContextSeparator(this, TrackContextMenuArea::Track,
                                                          Constants::Menus::Context::Utilities,
                                                          Constants::Menus::Context::UtilitiesVerifySeparator);
+
+    auto* resetStatistics = new QAction(tr("Reset track statistics…"), m_mainWindow.get());
+    auto* resetCommand    = m_actionManager->registerAction(resetStatistics, "Tracks.ResetPlaybackStatistics");
+    resetCommand->setCategories({tr("Tracks"), tr("Playback Statistics")});
+    QObject::connect(resetStatistics, &QAction::triggered, this, [this]() {
+        TrackStatisticsDialog::openReset(m_core->library(), m_core->settingsManager(),
+                                         m_selectionController->selectedTracks(), m_mainWindow.get());
+    });
+    m_selectionController->registerTrackContextAction(
+        this, TrackContextMenuArea::Track, Constants::Menus::Context::Utilities, "Tracks.ResetPlaybackStatistics",
+        resetStatistics->text(), [resetStatistics](QMenu* menu, const TrackSelection& selection) {
+            resetStatistics->setEnabled(!selection.tracks.empty());
+            menu->addAction(resetStatistics);
+        });
 }
 
 void GuiApplication::startConversionPreset(const StoredConversionPreset& stored, const TrackList& tracks)
@@ -1680,7 +1776,16 @@ void GuiApplication::startConversionPreset(const StoredConversionPreset& stored,
     }
 
     ConversionJob job{.tracks = tracks, .preset = stored.preset};
-    m_conversionController->start(std::move(job), std::move(askFolder), stored.showReport, stored.showOutputFiles);
+    m_conversionController->start({
+        .job             = std::move(job),
+        .askFolder       = std::move(askFolder),
+        .showReport      = stored.showReport,
+        .showOutputFiles = stored.showOutputFiles,
+        .sourceObserver  = {},
+        .completion      = {},
+        .writeCueSheet   = stored.writeCueSheet,
+        .embedCueSheet   = stored.embedCueSheet,
+    });
 }
 
 void GuiApplication::startDefaultConversion(const TrackList& tracks)
@@ -1803,14 +1908,31 @@ void GuiApplication::mute() const
     }
 }
 
-void GuiApplication::setStyle() const
+void GuiApplication::setStyle()
 {
     const auto currStyle = m_settings->value<Settings::Gui::Style>();
-    if(auto* style = QStyleFactory::create(currStyle)) {
-        QApplication::setStyle(style);
+
+    QStyle* style{nullptr};
+    if(currStyle.compare("Fooyin"_L1, Qt::CaseInsensitive) == 0) {
+        const auto theme      = m_settings->value<Settings::Gui::CustomTheme>().value<FyTheme>();
+        const auto appearance = resolveThemeAppearance(theme.appearance);
+        if(!appearance) {
+            qCWarning(GUI_APP) << "Invalid theme appearance:" << appearance.error();
+        }
+        style = new FooyinStyle(appearance.value_or(ThemeAppearance{}));
     }
-    else if(auto* systemStyle = QStyleFactory::create(m_settings->value<Settings::Gui::Internal::SystemStyle>())) {
-        QApplication::setStyle(systemStyle);
+    else {
+        style = QStyleFactory::create(currStyle);
+    }
+
+    if(!style) {
+        style = QStyleFactory::create(m_settings->value<Settings::Gui::Internal::SystemStyle>());
+    }
+
+    if(style) {
+        m_selectedStyle = style;
+        QApplication::setStyle(style);
+        m_selectedStyle = QApplication::style();
     }
 }
 
@@ -1843,7 +1965,12 @@ void GuiApplication::applyTheme()
         return;
     }
 
-    const bool refreshSystemBaseline = std::exchange(m_refreshSystemBaseline, false);
+    bool refreshSystemBaseline = std::exchange(m_refreshSystemBaseline, false);
+    if(!m_settings->value<Settings::Gui::Style>().isEmpty() && QApplication::style() != m_selectedStyle) {
+        setStyle();
+        refreshSystemBaseline = true;
+    }
+
     if(refreshSystemBaseline) {
         QApplication::setFont(QFont{});
         QApplication::setPalette(QPalette{});
@@ -1886,35 +2013,65 @@ void GuiApplication::applyTheme()
             }
         }
 
+        m_themePalette = newPalette;
+        newPalette     = m_artworkPaletteController->palette(m_themePalette);
         QApplication::setPalette(newPalette);
         QPixmapCache::clear();
 
-        QTimer::singleShot(0, this, [this, newPalette]() {
-            ResolvedAppStyle resolvedStyle;
-            resolvedStyle.palette     = newPalette;
-            resolvedStyle.defaultFont = QApplication::font();
-            resolvedStyle.revision    = ++m_resolvedAppStyleRevision;
-
-            const auto styleFonts = m_themeRegistry->fontEntries();
-            for(const auto& className : styleFonts | std::views::keys) {
-                if(!className.isEmpty()) {
-                    resolvedStyle.classFonts.insert(className, QApplication::font(className.toUtf8().constData()));
-                }
-            }
-
-            m_settings->set<Settings::Gui::ResolvedAppStyle>(QVariant::fromValue(resolvedStyle));
-            m_applyingTheme = false;
-
-            if(std::exchange(m_themeUpdatePending, false)) {
-                scheduleThemeUpdate();
-            }
-        });
+        QMetaObject::invokeMethod(this, [this, newPalette]() { publishAppStyle(newPalette); }, Qt::QueuedConnection);
     });
+}
+
+void GuiApplication::updateArtworkPalette()
+{
+    if(m_applyingTheme) {
+        m_themeUpdatePending = true;
+        return;
+    }
+
+    const auto resolvedStyle = m_settings->value<Settings::Gui::ResolvedAppStyle>().value<ResolvedAppStyle>();
+    if(resolvedStyle.revision == 0) {
+        return;
+    }
+
+    const auto palette = m_artworkPaletteController->palette(m_themePalette);
+    if(palette == resolvedStyle.palette) {
+        return;
+    }
+
+    m_applyingTheme = true;
+    QApplication::setPalette(palette);
+    QPixmapCache::clear();
+
+    QMetaObject::invokeMethod(this, [this, palette]() { publishAppStyle(palette); }, Qt::QueuedConnection);
+}
+
+void GuiApplication::publishAppStyle(const QPalette& palette)
+{
+    ResolvedAppStyle resolvedStyle;
+    resolvedStyle.palette     = palette;
+    resolvedStyle.defaultFont = QApplication::font();
+    resolvedStyle.revision    = ++m_resolvedAppStyleRevision;
+
+    const auto styleFonts = m_themeRegistry->fontEntries();
+    for(const auto& className : styleFonts | std::views::keys) {
+        if(!className.isEmpty()) {
+            resolvedStyle.classFonts.insert(className, QApplication::font(className.toUtf8().constData()));
+        }
+    }
+
+    m_settings->set<Settings::Gui::ResolvedAppStyle>(QVariant::fromValue(resolvedStyle));
+    m_applyingTheme = false;
+
+    if(std::exchange(m_themeUpdatePending, false)) {
+        scheduleThemeUpdate();
+    }
 }
 
 void GuiApplication::handleSystemThemeChanged()
 {
-    if(m_applyingTheme) {
+    if(m_applyingTheme
+       && (m_settings->value<Settings::Gui::Style>().isEmpty() || QApplication::style() == m_selectedStyle)) {
         return;
     }
 
@@ -1924,7 +2081,9 @@ void GuiApplication::handleSystemThemeChanged()
 bool GuiApplication::setIconTheme() const
 {
     const auto [primaryTheme, fallbackTheme] = resolveIconThemes(m_settings);
-    return Gui::setThemeIconOverrides(primaryTheme, fallbackTheme);
+    return Gui::setThemeIconOverrides(primaryTheme, fallbackTheme,
+                                      static_cast<IconThemeOption>(m_settings->value<Settings::Gui::IconTheme>())
+                                          == IconThemeOption::AutoDetect);
 }
 
 void GuiApplication::updateApplicationIcon()

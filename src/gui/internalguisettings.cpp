@@ -19,6 +19,7 @@
 
 #include "internalguisettings.h"
 
+#include "contextmenuids.h"
 #include "nowplayingoutput/nowplayingoutputservice.h"
 #include "playlist/playlistsearchcontroller.h"
 #include "search/searchwidget.h"
@@ -125,6 +126,7 @@ GuiSettings::GuiSettings(SettingsManager* settingsManager)
     m_settings->createSetting<SeekStepLarge>(30000, u"Interface/SeekIncrementLarge"_s);
     m_settings->createSetting<ShowStatusTips>(true, u"Interface/ShowStatusTips"_s);
     m_settings->createSetting<CustomTheme>(QVariant{}, u"Theme/CustomTheme"_s);
+    m_settings->createSetting<Internal::ArtworkColours>(0, u"Theme/ArtworkColours"_s);
     m_settings->createSetting<ShowSplitterHandles>(false, u"Interface/SplitterHandles"_s);
     m_settings->createSetting<LockSplitterHandles>(false, u"Interface/LockSplitterHandles"_s);
     m_settings->createSetting<SplitterHandleSize>(-1, u"Interface/SplitterHandleSize"_s);
@@ -235,7 +237,8 @@ GuiSettings::GuiSettings(SettingsManager* settingsManager)
                     QString::fromLatin1(Constants::Actions::CopyDirectoryPath),
                     QString::fromLatin1(Constants::Actions::ToggleLove),
                     QString::fromLatin1(Constants::Actions::LoveTracks),
-                    QString::fromLatin1(Constants::Actions::UnloveTracks)},
+                    QString::fromLatin1(Constants::Actions::UnloveTracks),
+                    QString::fromLatin1(ContextMenuIds::TrackSelection::Library)},
         u"Interface/ContextMenuTrackDisabledSections"_s);
     m_settings->createSetting<Internal::ContextMenuPlaylistDisabledSections>(
         QStringList{QString::fromLatin1(Constants::Actions::AddToPlaylist)},

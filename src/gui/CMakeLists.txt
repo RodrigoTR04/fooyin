@@ -1,5 +1,8 @@
 set(SOURCES
     #[[gersemi: sort]] #
+    ${CMAKE_SOURCE_DIR}/include/gui/artworkcolours.h
+    ${CMAKE_SOURCE_DIR}/include/gui/brushsource.h
+    ${CMAKE_SOURCE_DIR}/include/gui/coloursource.h
     ${CMAKE_SOURCE_DIR}/include/gui/configdialog.h
     ${CMAKE_SOURCE_DIR}/include/gui/contextmenuutils.h
     ${CMAKE_SOURCE_DIR}/include/gui/conversion/conversionservice.h
@@ -39,6 +42,7 @@ set(SOURCES
     ${CMAKE_SOURCE_DIR}/include/gui/settings/context/staticcontextmenu.h
     ${CMAKE_SOURCE_DIR}/include/gui/settings/context/staticcontextmenupage.h
     ${CMAKE_SOURCE_DIR}/include/gui/statusevent.h
+    ${CMAKE_SOURCE_DIR}/include/gui/theme/appearancecomponent.h
     ${CMAKE_SOURCE_DIR}/include/gui/theme/fytheme.h
     ${CMAKE_SOURCE_DIR}/include/gui/theme/fythemefile.h
     ${CMAKE_SOURCE_DIR}/include/gui/theme/themeregistry.h
@@ -54,10 +58,12 @@ set(SOURCES
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/backgroundconfig.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/backgroundconfigwidget.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/backgroundimagesource.h
+    ${CMAKE_SOURCE_DIR}/include/gui/widgets/brushsourcebutton.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/checkboxdelegate.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/clickablelabel.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/colourbutton.h
-    ${CMAKE_SOURCE_DIR}/include/gui/widgets/customisableinput.h
+    ${CMAKE_SOURCE_DIR}/include/gui/widgets/colourpicker.h
+    ${CMAKE_SOURCE_DIR}/include/gui/widgets/colourpickerdialog.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/doubleslidereditor.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/editabletabbar.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/editabletabwidget.h
@@ -73,6 +79,7 @@ set(SOURCES
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/lineediteditor.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/messagebanner.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/metadatacompleter.h
+    ${CMAKE_SOURCE_DIR}/include/gui/widgets/multicolumncombobox.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/multilinedelegate.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/overlaywidget.h
     ${CMAKE_SOURCE_DIR}/include/gui/widgets/popuplineedit.h
@@ -125,6 +132,7 @@ set(SOURCES
     artwork/sources/musicbrainzartwork.h
     artwork/sources/theaudiodbartwork.cpp
     artwork/sources/theaudiodbartwork.h
+    artworkcolours.cpp
     autoplaylist/autoplaylistdialog.cpp
     autoplaylist/autoplaylistdialog.h
     autoplaylist/autoplaylistfieldcombobox.cpp
@@ -137,6 +145,8 @@ set(SOURCES
     autoplaylist/autoplaylistrulerowwidget.h
     autoplaylist/autoplaylistruleswidget.cpp
     autoplaylist/autoplaylistruleswidget.h
+    brushsource.cpp
+    coloursource.cpp
     contextmenuids.h
     controls/commandbutton.cpp
     controls/commandbutton.h
@@ -187,6 +197,8 @@ set(SOURCES
     dialog/importlayoutdialog.h
     dialog/librarybreakdownmodel.cpp
     dialog/librarybreakdownmodel.h
+    dialog/libraryexclusionsdialog.cpp
+    dialog/libraryexclusionsdialog.h
     dialog/listeninghistorymodel.cpp
     dialog/listeninghistorymodel.h
     dialog/playbackpropertiestab.cpp
@@ -280,6 +292,7 @@ set(SOURCES
     guiapplication.h
     guipaths.cpp
     guistyleprovider.cpp
+    guistyleutils.h
     guiutils.cpp
     iconloader.cpp
     internalguisettings.cpp
@@ -396,6 +409,7 @@ set(SOURCES
     playlist/organiser/playlistorganisermodel.h
     playlist/playlistbox.cpp
     playlist/playlistbox.h
+    playlist/playlistclickaction.h
     playlist/playlistcolumn.h
     playlist/playlistcolumnregistry.cpp
     playlist/playlistcolumnregistry.h
@@ -663,17 +677,153 @@ set(SOURCES
     splitters/tabstackwidget.cpp
     splitters/tabstackwidget.h
     statusevent.cpp
+    style/buttonstyle.cpp
+    style/buttonstyle.h
+    style/checkstyle.cpp
+    style/checkstyle.h
+    style/dockstyle.cpp
+    style/dockstyle.h
+    style/fooyinstyle.cpp
+    style/fooyinstyle.h
+    style/framestyle.cpp
+    style/framestyle.h
+    style/headerstyle.cpp
+    style/headerstyle.h
+    style/inputstyle.cpp
+    style/inputstyle.h
+    style/itemviewstyle.cpp
+    style/itemviewstyle.h
+    style/menustyle.cpp
+    style/menustyle.h
+    style/progressstyle.cpp
+    style/progressstyle.h
+    style/scrollbarstyle.cpp
+    style/scrollbarstyle.h
+    style/sliderstyle.cpp
+    style/sliderstyle.h
+    style/splitterstyle.cpp
+    style/splitterstyle.h
+    style/styleanimation.cpp
+    style/styleanimation.h
+    style/styleutils.cpp
+    style/styleutils.h
+    style/tabstyle.cpp
+    style/tabstyle.h
+    style/toolbarstyle.cpp
+    style/toolbarstyle.h
+    style/tooltipstyle.cpp
+    style/tooltipstyle.h
     systemtrayicon.cpp
     systemtrayicon.h
+    theme/appearancecomponent.cpp
+    theme/appearanceutils.cpp
+    theme/appearanceutils.h
+    theme/artworkpalettecontroller.cpp
+    theme/artworkpalettecontroller.h
+    theme/buttonappearance.cpp
+    theme/buttonappearance.h
+    theme/checkappearance.cpp
+    theme/checkappearance.h
+    theme/dockwidgetappearance.cpp
+    theme/dockwidgetappearance.h
+    theme/editor/appearanceproperty.h
+    theme/editor/appearancepropertydelegate.cpp
+    theme/editor/appearancepropertydelegate.h
+    theme/editor/appearancepropertymodel.cpp
+    theme/editor/appearancepropertymodel.h
+    theme/editor/appearancepropertypage.cpp
+    theme/editor/appearancepropertypage.h
+    theme/editor/appearancepropertypanel.cpp
+    theme/editor/appearancepropertypanel.h
+    theme/editor/buttonappearanceeditor.cpp
+    theme/editor/buttonappearanceeditor.h
+    theme/editor/checkappearanceeditor.cpp
+    theme/editor/checkappearanceeditor.h
+    theme/editor/componentappearanceeditor.cpp
+    theme/editor/componentappearanceeditor.h
+    theme/editor/dockwidgetappearanceeditor.cpp
+    theme/editor/dockwidgetappearanceeditor.h
+    theme/editor/frameappearanceeditor.cpp
+    theme/editor/frameappearanceeditor.h
+    theme/editor/groupboxappearanceeditor.cpp
+    theme/editor/groupboxappearanceeditor.h
+    theme/editor/headerappearanceeditor.cpp
+    theme/editor/headerappearanceeditor.h
+    theme/editor/inputappearanceeditor.cpp
+    theme/editor/inputappearanceeditor.h
+    theme/editor/itemviewappearanceeditor.cpp
+    theme/editor/itemviewappearanceeditor.h
+    theme/editor/menuappearanceeditor.cpp
+    theme/editor/menuappearanceeditor.h
+    theme/editor/progressbarappearanceeditor.cpp
+    theme/editor/progressbarappearanceeditor.h
+    theme/editor/pushbuttonappearanceeditor.cpp
+    theme/editor/pushbuttonappearanceeditor.h
+    theme/editor/rubberbandappearanceeditor.cpp
+    theme/editor/rubberbandappearanceeditor.h
+    theme/editor/scrollbarappearanceeditor.cpp
+    theme/editor/scrollbarappearanceeditor.h
+    theme/editor/sliderappearanceeditor.cpp
+    theme/editor/sliderappearanceeditor.h
+    theme/editor/splitterappearanceeditor.cpp
+    theme/editor/splitterappearanceeditor.h
+    theme/editor/tabappearanceeditor.cpp
+    theme/editor/tabappearanceeditor.h
+    theme/editor/themeappearancedialog.cpp
+    theme/editor/themeappearancedialog.h
+    theme/editor/toolbarappearanceeditor.cpp
+    theme/editor/toolbarappearanceeditor.h
+    theme/editor/toolbuttonappearanceeditor.cpp
+    theme/editor/toolbuttonappearanceeditor.h
+    theme/editor/tooltipappearanceeditor.cpp
+    theme/editor/tooltipappearanceeditor.h
+    theme/frameappearance.cpp
+    theme/frameappearance.h
     theme/fytheme.cpp
     theme/fythemefile.cpp
+    theme/groupboxappearance.cpp
+    theme/groupboxappearance.h
+    theme/headerappearance.cpp
+    theme/headerappearance.h
+    theme/inputappearance.cpp
+    theme/inputappearance.h
+    theme/itemviewappearance.cpp
+    theme/itemviewappearance.h
+    theme/menuappearance.cpp
+    theme/menuappearance.h
+    theme/progressbarappearance.cpp
+    theme/progressbarappearance.h
+    theme/pushbuttonappearance.cpp
+    theme/pushbuttonappearance.h
+    theme/rubberbandappearance.cpp
+    theme/rubberbandappearance.h
+    theme/scrollbarappearance.cpp
+    theme/scrollbarappearance.h
+    theme/sliderappearance.cpp
+    theme/sliderappearance.h
+    theme/splitterappearance.cpp
+    theme/splitterappearance.h
+    theme/tabappearance.cpp
+    theme/tabappearance.h
+    theme/themeappearance.cpp
+    theme/themeappearance.h
+    theme/themepreset.cpp
+    theme/themepreset.h
     theme/themeregistry.cpp
+    theme/toolbarappearance.cpp
+    theme/toolbarappearance.h
+    theme/toolbuttonappearance.cpp
+    theme/toolbuttonappearance.h
+    theme/tooltipappearance.cpp
+    theme/tooltipappearance.h
     toolbarmanager.cpp
     toolbarmanager.h
     trackgenerator.cpp
     trackgenerator.h
     trackmimedata.cpp
     trackselectioncontroller.cpp
+    trackstatisticsdialog.cpp
+    trackstatisticsdialog.h
     verification/verificationcontroller.cpp
     verification/verificationcontroller.h
     widgetfilter.cpp
@@ -690,14 +840,18 @@ set(SOURCES
     widgets/backgroundrenderer.h
     widgets/browsingconfigwidget.cpp
     widgets/browsingconfigwidget.h
+    widgets/brushpickerdialog.cpp
+    widgets/brushpickerdialog.h
+    widgets/brushsourcebutton.cpp
     widgets/checkboxdelegate.cpp
     widgets/clickablelabel.cpp
     widgets/colourbutton.cpp
+    widgets/colourpicker.cpp
+    widgets/colourpickerdialog.cpp
     widgets/coverwidget.cpp
     widgets/coverwidget.h
     widgets/coverwidgetconfigwidget.cpp
     widgets/coverwidgetconfigwidget.h
-    widgets/customisableinput.cpp
     widgets/doubleslidereditor.cpp
     widgets/dummy.cpp
     widgets/dummy.h
@@ -707,6 +861,16 @@ set(SOURCES
     widgets/elidedlabel.cpp
     widgets/expandableinputbox.cpp
     widgets/expandedtreeview.cpp
+    widgets/expandedtreeview/baseview.cpp
+    widgets/expandedtreeview/baseview.h
+    widgets/expandedtreeview/coverflowview.cpp
+    widgets/expandedtreeview/coverflowview.h
+    widgets/expandedtreeview/flowview.cpp
+    widgets/expandedtreeview/flowview.h
+    widgets/expandedtreeview/iconview.cpp
+    widgets/expandedtreeview/iconview.h
+    widgets/expandedtreeview/treeview.cpp
+    widgets/expandedtreeview/treeview.h
     widgets/expandedtreeview_p.h
     widgets/expandingcombobox.cpp
     widgets/extendabletableview.cpp
@@ -717,11 +881,14 @@ set(SOURCES
     widgets/hintlabel.cpp
     widgets/hovermenu.cpp
     widgets/hovermenu.h
+    widgets/librarysetupprompt.cpp
+    widgets/librarysetupprompt.h
     widgets/lineediteditor.cpp
     widgets/menuheader.cpp
     widgets/menuheader.h
     widgets/messagebanner.cpp
     widgets/metadatacompleter.cpp
+    widgets/multicolumncombobox.cpp
     widgets/multilinedelegate.cpp
     widgets/overlaywidget.cpp
     widgets/pixmapfadecontroller.cpp
@@ -737,6 +904,8 @@ set(SOURCES
     widgets/specialvaluespinbox.cpp
     widgets/statuswidget.cpp
     widgets/statuswidget.h
+    widgets/swatchbutton.cpp
+    widgets/swatchbutton.h
     widgets/textinputdialog.cpp
     widgets/titletooltipgroupbox.cpp
     widgets/titletooltipgroupbox.h

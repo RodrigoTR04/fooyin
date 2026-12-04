@@ -63,6 +63,8 @@ constexpr auto Close        = "window-close";
 constexpr auto WindowPin    = "window-pin";
 constexpr auto WindowUnpin  = "window-unpin";
 constexpr auto Clear        = "edit-clear";
+constexpr auto Inherited    = "property-inherited";
+constexpr auto Reset        = "property-reset";
 constexpr auto ReadOnly     = "emblem-readonly";
 constexpr auto Search       = "edit-find";
 constexpr auto Filter       = "view-filter";
@@ -286,6 +288,8 @@ constexpr auto YearInReview              = "Statistics.YearInReview";
 constexpr auto ImportListeningHistory    = "Statistics.ImportListeningHistory";
 constexpr auto ExportListeningHistory    = "Statistics.ExportListeningHistory";
 constexpr auto ListeningHistoryDevices   = "Statistics.ListeningHistoryDevices";
+constexpr auto ExcludeFromLibrary        = "Library.ExcludeFromLibrary";
+constexpr auto ExcludeFoldersFromLibrary = "Library.ExcludeFoldersFromLibrary";
 } // namespace Actions
 
 namespace Mime {

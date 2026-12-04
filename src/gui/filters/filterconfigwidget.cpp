@@ -132,6 +132,7 @@ FilterConfigDialog::FilterConfigDialog(FilterWidget* filterWidget, FilterColumnR
                                                            .middleClick         = m_middleClick,
                                                            .startPlayback       = m_playbackOnSend,
                                                            .resultsEnabled      = m_playlistEnabled,
+                                                           .resultsShow         = m_autoSwitch,
                                                            .expandedDoubleClick = m_expansionDoubleClick,
                                                            .expandedMiddleClick = m_expansionMiddleClick},
                                                           generalTab);
@@ -606,8 +607,8 @@ void FilterConfigDialog::mergeExternalConfig(const FilterWidget::ConfigData& pre
         &FilterWidget::ConfigData::expansionArtworkReflectionGap,
         &FilterWidget::ConfigData::expansionArtworkAutoMargins, &FilterWidget::ConfigData::expansionArtworkMargins,
         &FilterWidget::ConfigData::expansionScripts, &FilterWidget::ConfigData::background,
-        &FilterWidget::ConfigData::expansionBackground, &FilterWidget::ConfigData::expansionBackgroundColour,
-        &FilterWidget::ConfigData::expansionPlayingRowFont, &FilterWidget::ConfigData::expansionPlayingRowColour,
+        &FilterWidget::ConfigData::expansionBackground, &FilterWidget::ConfigData::expansionBackgroundBrush,
+        &FilterWidget::ConfigData::expansionPlayingRowFont, &FilterWidget::ConfigData::expansionPlayingRowBrush,
         &FilterWidget::ConfigData::overlayCaptionsOnInteraction);
 }
 

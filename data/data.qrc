@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/">
         <file>dbschema.xml</file>
+        <file>forkschema.xml</file>
     </qresource>
 </RCC>

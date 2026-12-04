@@ -153,30 +153,41 @@ void LyricsModel::setColours(const Colours& colours)
 {
     m_colours = colours;
 
-    beginResetModel();
-
     m_text.clear();
     for(const auto& line : m_lyrics.lines) {
         m_text.push_back(textForLine(line));
     }
 
-    endResetModel();
+    if(!m_lyrics.lines.empty()) {
+        Q_EMIT dataChanged(index(1, 0), index(static_cast<int>(m_lyrics.lines.size()), 0),
+                           {RichTextRole, ProgressColourRole, ProgressBaseColourRole});
+    }
 }
 
-QColor LyricsModel::backgroundColour(const QPalette& palette) const
+const BrushSource& LyricsModel::backgroundBrush() const
 {
-    return m_colours.colour(Colours::Type::Background, palette);
+    return m_colours.backgroundBrush();
 }
 
 void LyricsModel::setFonts(const QString& baseFont, const QString& lineFont, const QString& wordLineFont,
                            const QString& wordFont)
 {
+    const auto previousBaseFont     = m_baseFont;
+    const auto previousLineFont     = m_lineFont;
+    const auto previousWordLineFont = m_wordLineFont;
+    const auto previousWordFont     = m_wordFont;
+
     const auto fonts
         = resolveLyricsFonts(Lyrics::defaultFont(*m_styleProvider), baseFont, lineFont, wordLineFont, wordFont);
     m_baseFont     = fonts.base;
     m_lineFont     = fonts.line;
     m_wordLineFont = fonts.wordLine;
     m_wordFont     = fonts.word;
+
+    if(previousBaseFont == m_baseFont && previousLineFont == m_lineFont && previousWordLineFont == m_wordLineFont
+       && previousWordFont == m_wordFont) {
+        return;
+    }
 
     beginResetModel();
 
@@ -279,10 +290,6 @@ QVariant LyricsModel::data(const QModelIndex& index, int role) const
     if(role == IsPaddingRole) {
         return isPadding;
     }
-    if(role == Qt::BackgroundRole) {
-        return m_colours.colour(Colours::Type::Background);
-    }
-
     if(isPadding) {
         if(role == Qt::SizeHintRole) {
             if(isTopPadding) {

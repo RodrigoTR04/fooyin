@@ -205,7 +205,8 @@ LibraryScanSession::LibraryScanSession(TrackDatabase* trackDatabase, PlaylistLoa
     , m_remoteIo{std::move(remoteIo)}
     , m_metadataStore{std::move(metadataStore)}
     , m_state{host}
-    , m_writer{trackDatabase, [this](const ScanResult& result) { handleScanWriterFlush(result); }}
+    , m_writer{trackDatabase, [this](const ScanResult& result) { handleScanWriterFlush(result); },
+               m_config.overwritePlaycountOnReload}
     , m_resolver{nullptr}
     , m_fileScanResult{nullptr}
     , m_onlyModified{true}
@@ -253,6 +254,7 @@ bool LibraryScanSession::scanLibrary(const LibraryInfo& library, const TrackList
     LibraryFileEnumerator enumerator{&m_state, [this](const QFileInfo& info, const EnumeratedFileType type) {
                                          return handleEnumeratedFile(info, type);
                                      }};
+    enumerator.setExclusions(m_config.exclusions);
 
     const bool completed = enumerator.enumerateFiles({library.path}, restrictExtensions, {});
     m_resolver           = nullptr;
@@ -296,6 +298,7 @@ bool LibraryScanSession::scanDirectories(const LibraryInfo& library, const QStri
     LibraryFileEnumerator enumerator{&m_state, [this](const QFileInfo& info, const EnumeratedFileType type) {
                                          return handleEnumeratedFile(info, type);
                                      }};
+    enumerator.setExclusions(m_config.exclusions);
 
     const bool completed = enumerator.enumerateFiles(dirs, restrictExtensions, {});
     m_resolver           = nullptr;
@@ -536,6 +539,7 @@ LibraryTrackResolver LibraryScanSession::makeResolver()
                                    .overwritePlaycountOnReload = m_config.overwritePlaycountOnReload},
                                   flushWrites};
     resolver.setReadCancellationToken(m_config.readCancellationToken);
+    resolver.setExclusions(m_config.exclusions);
     return resolver;
 }
 
@@ -598,6 +602,7 @@ bool LibraryScanSession::handleEnumeratedFile(const QFileInfo& info, const Enume
 
                 for(auto track : cueTracks) {
                     readFileProperties(track);
+                    track.generateHash();
                     track.setAddedTime(QDateTime::currentMSecsSinceEpoch());
                     m_fileScanResult->tracksScanned.push_back(track);
                 }
@@ -669,7 +674,10 @@ void LibraryScanSession::finaliseUnseenTracks()
 
         Track disabledTrack{track};
         disabledTrack.setLibraryId(-1);
-        disabledTrack.setIsEnabled(false);
+        if(!m_config.exclusions.contains(physicalTrackPath(track))
+           && !(track.hasCue() && m_config.exclusions.contains(track.cuePath()))) {
+            disabledTrack.setIsEnabled(false);
+        }
         m_writer.updateTrack(disabledTrack);
     }
 }

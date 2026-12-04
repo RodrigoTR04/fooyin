@@ -20,6 +20,7 @@
 #include "librarytreewidget.h"
 
 #include "contextmenuids.h"
+#include "guistyleutils.h"
 #include "internalguisettings.h"
 #include "librarytree/librarytreecontroller.h"
 #include "librarytreeconfigwidget.h"
@@ -30,6 +31,7 @@
 #include "librarytreeview.h"
 #include "playlist/playlistcontroller.h"
 #include "search/searchwidget.h"
+#include "widgets/librarysetupprompt.h"
 
 #include <core/application.h>
 #include <core/coresettings.h>
@@ -244,6 +246,8 @@ LibraryTreeWidget::LibraryTreeWidget(ActionManager* actionManager, PlaylistContr
 {
     m_layout->setContentsMargins(0, 0, 0, 0);
     m_layout->addWidget(m_libraryTree);
+
+    new LibrarySetupPrompt(m_libraryManager, m_settings, m_libraryTree);
 
     m_sortProxy->setSourceModel(m_model);
     m_libraryTree->setModel(m_sortProxy);
@@ -569,7 +573,8 @@ LibraryTreeWidget::ConfigData LibraryTreeWidget::defaultConfig() const
     config.iconSize            = m_settings->value<LibTreeIconSize>().toSize();
     config.artworkCornerRadius = m_settings->fileValue(LibTreeArtworkRadiusKey, config.artworkCornerRadius).toInt();
     config.playingRowFont      = m_settings->fileValue(LibTreePlayingRowFontKey, config.playingRowFont).toString();
-    config.playingRowColour    = m_settings->fileValue(LibTreePlayingRowColourKey, config.playingRowColour).toString();
+    config.playingRowBrush
+        = readOptionalBrushSource(QJsonValue::fromVariant(m_settings->fileValue(LibTreePlayingRowColourKey)));
     config.background.loadLayout(QJsonObject::fromVariantMap(m_settings->fileValue(LibTreeBackgroundKey).toMap()));
 
     return config;
@@ -604,7 +609,9 @@ void LibraryTreeWidget::saveDefaults(const ConfigData& config) const
     m_settings->set<LibTreeIconSize>(config.iconSize);
     m_settings->fileSet(LibTreeArtworkRadiusKey, config.artworkCornerRadius);
     m_settings->fileSet(LibTreePlayingRowFontKey, config.playingRowFont);
-    m_settings->fileSet(LibTreePlayingRowColourKey, config.playingRowColour);
+    m_settings->fileSet(LibTreePlayingRowColourKey,
+                        config.playingRowBrush ? QVariant{brushSourceToJson(*config.playingRowBrush).toVariantMap()}
+                                               : QVariant{});
 
     QJsonObject background;
     config.background.saveLayout(background);
@@ -673,7 +680,7 @@ void LibraryTreeWidget::applyConfig(const ConfigData& config)
     setScrollbarEnabled(m_config.showScrollbar);
     m_libraryTree->setAlternatingRowColors(m_config.alternatingRows);
     m_model->setRowHeight(m_config.rowHeight);
-    m_model->setPlayingRowStyle(m_config.playingRowFont, QColor{m_config.playingRowColour});
+    m_model->setPlayingRowStyle(m_config.playingRowFont, m_config.playingRowBrush);
     m_model->setSummaryNodeConfig(m_config.showSummaryNode, m_config.summaryNodeTitle);
     m_libraryTree->setIconSize(m_config.iconSize);
     m_delegate->setArtworkCornerRadius(m_config.artworkCornerRadius);
@@ -724,7 +731,7 @@ LibraryTreeWidget::ConfigData LibraryTreeWidget::configFromLayout(const QJsonObj
 
     config.artworkCornerRadius = layout.value("ArtworkCornerRadius"_L1).toInt(config.artworkCornerRadius);
     config.playingRowFont      = layout.value("PlayingRowFont"_L1).toString(config.playingRowFont);
-    config.playingRowColour    = layout.value("PlayingRowColour"_L1).toString(config.playingRowColour);
+    config.playingRowBrush     = readOptionalBrushSource(layout.value("PlayingRowColour"_L1), config.playingRowBrush);
     config.background.loadLayout(layout.value("Background"_L1).toObject());
 
     if(!config.iconSize.isValid()) {
@@ -767,7 +774,8 @@ void LibraryTreeWidget::saveConfigToLayout(const ConfigData& config, QJsonObject
     layout["IconHeight"_L1]                  = config.iconSize.height();
     layout["ArtworkCornerRadius"_L1]         = config.artworkCornerRadius;
     layout["PlayingRowFont"_L1]              = config.playingRowFont;
-    layout["PlayingRowColour"_L1]            = config.playingRowColour;
+    layout["PlayingRowColour"_L1]
+        = config.playingRowBrush ? QJsonValue{brushSourceToJson(*config.playingRowBrush)} : QJsonValue{};
 
     QJsonObject background;
     config.background.saveLayout(background);
@@ -823,11 +831,6 @@ void LibraryTreeWidget::setupConnections()
     QObject::connect(m_model, &LibraryTreeModel::modelLoaded, this, [this]() { restoreState(m_pendingState); });
     QObject::connect(m_model, &LibraryTreeModel::modelResetFinished, this,
                      [this]() { restoreState(std::exchange(m_pendingResetState, {}), true); });
-    QObject::connect(m_libraryTree, &LibraryTreeView::displayAboutToChange, this, [this]() {
-        if(m_pendingResetState.isEmpty()) {
-            m_pendingResetState = saveState();
-        }
-    });
 
     QObject::connect(m_libraryTree, &LibraryTreeView::doubleClicked, this,
                      [this](const QModelIndex& index) { handleDoubleClick(index); });
@@ -896,14 +899,24 @@ void LibraryTreeWidget::setupConnections()
     QObject::connect(m_playlistHandler, &PlaylistHandler::activePlaylistChanged, this,
                      [this](auto* playlist) { activePlaylistChanged(playlist); });
 
-    m_styleProvider->subscribe(this, [this](const ResolvedAppStyle& resolvedStyle) {
-        const bool initialStyle = !std::exchange(m_styleInitialised, true);
-        m_libraryTree->setViewPalette(resolvedStyle.palette);
-        m_model->resetPalette();
-        if(initialStyle) {
-            reset();
-        }
-    });
+    m_styleProvider->subscribe(
+        this, [this, tracker = Gui::StyleChangeTracker{}](const ResolvedAppStyle& resolvedStyle) mutable {
+            const auto changes      = tracker.update(resolvedStyle, {u"Fooyin::LibraryTreeView"_s});
+            const bool initialStyle = !std::exchange(m_styleInitialised, true);
+            if(changes.palette) {
+                m_libraryTree->setViewPalette(resolvedStyle.palette);
+                m_model->resetPalette();
+            }
+            if(initialStyle) {
+                reset();
+            }
+            else if(changes.fonts) {
+                if(m_pendingResetState.isEmpty()) {
+                    m_pendingResetState = saveState();
+                }
+                m_model->refreshText();
+            }
+        });
 
     m_settings->subscribe<Settings::Core::UseVariousForCompilations>(this, [this]() { reset(); });
 

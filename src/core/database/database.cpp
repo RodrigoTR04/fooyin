@@ -20,17 +20,17 @@
 #include "database.h"
 
 #include "dbschema.h"
+#include "forkschema.h"
 
-#include <core/coresettings.h>
-#include <utils/fileutils.h>
 #include <utils/fypaths.h>
-#include <utils/settings/settingsmanager.h>
 
-#include <QFileInfo>
+#include <QLoggingCategory>
+
+Q_LOGGING_CATEGORY(DATABASE, "fy.db")
 
 using namespace Qt::StringLiterals;
 
-constexpr auto CurrentSchemaVersion = 27;
+constexpr auto CurrentSchemaVersion = 25;
 
 namespace {
 Fooyin::DbConnection::DbParams dbConnectionParams()
@@ -46,23 +46,28 @@ Fooyin::DbConnection::DbParams dbConnectionParams()
 
 namespace Fooyin {
 Database::Database(QObject* parent)
+    : Database{DbConnectionPool::create(dbConnectionParams(), u"fooyin"_s), parent}
+{ }
+
+Database::Database(DbConnectionPoolPtr dbPool, QObject* parent)
     : QObject{parent}
-    , m_dbPool(DbConnectionPool::create(dbConnectionParams(), u"fooyin"_s))
-    , m_connectionHandler{m_dbPool}
+    , m_dbPool{std::move(dbPool)}
+    , m_executor{m_dbPool}
     , m_status{Status::Ok}
     , m_previousRevision{0}
+    , m_currentRevision{0}
 {
-    if(!m_connectionHandler.hasConnection()) {
-        changeStatus(Status::ConnectionError);
-        return;
-    }
-
     initSchema();
 }
 
 DbConnectionPoolPtr Database::connectionPool() const
 {
     return m_dbPool;
+}
+
+DbExecutor& Database::executor()
+{
+    return m_executor;
 }
 
 Database::Status Database::status() const
@@ -72,9 +77,7 @@ Database::Status Database::status() const
 
 int Database::currentRevision() const
 {
-    const DbConnectionProvider dbProvider{m_dbPool};
-    const DbSchema schema{dbProvider};
-    return schema.currentVersion();
+    return m_currentRevision;
 }
 
 int Database::previousRevision() const
@@ -84,30 +87,68 @@ int Database::previousRevision() const
 
 bool Database::initSchema()
 {
-    const DbConnectionProvider dbProvider{m_dbPool};
-    DbSchema schema{dbProvider};
-    m_previousRevision = schema.currentVersion();
+    struct SchemaState
+    {
+        Status status{Status::ConnectionError};
+        int previousRevision{0};
+        int currentRevision{0};
+    };
 
-    const auto upgradeResult = schema.upgradeDatabase(CurrentSchemaVersion, u"://dbschema.xml"_s);
+    const auto state = m_executor
+                           .submit([](const DbConnectionProvider& provider) {
+                               SchemaState result;
+                               if(!provider.db().isOpen()) {
+                                   qCWarning(DATABASE) << "Unable to initialise the database on its worker";
+                                   return result;
+                               }
+                               if(!ForkSchema::splitLegacyRevisions(provider)) {
+                                   result.status = Status::DbError;
+                                   return result;
+                               }
 
-    switch(upgradeResult) {
-        case DbSchema::UpgradeResult::Success:
-        case DbSchema::UpgradeResult::IsCurrent:
-        case DbSchema::UpgradeResult::BackwardsCompatible:
-            changeStatus(Status::Ok);
-            return true;
-        case DbSchema::UpgradeResult::Error:
-            changeStatus(Status::SchemaError);
-            return false;
-        case DbSchema::UpgradeResult::Failed:
-            changeStatus(Status::DbError);
-            return false;
-        case DbSchema::UpgradeResult::Incompatible:
-            changeStatus(Status::Incompatible);
-            return false;
-        default:
-            return false;
-    }
+                               DbSchema schema{provider};
+                               result.previousRevision = schema.currentVersion();
+
+                               auto upgradeResult = schema.upgradeDatabase(CurrentSchemaVersion, u"://dbschema.xml"_s);
+                               if(upgradeResult == DbSchema::UpgradeResult::Success
+                                  || upgradeResult == DbSchema::UpgradeResult::IsCurrent
+                                  || upgradeResult == DbSchema::UpgradeResult::BackwardsCompatible) {
+                                   const auto forkResult = ForkSchema::upgradeDatabase(provider);
+                                   if(forkResult != DbSchema::UpgradeResult::Success
+                                      && forkResult != DbSchema::UpgradeResult::IsCurrent) {
+                                       upgradeResult = forkResult;
+                                   }
+                               }
+
+                               switch(upgradeResult) {
+                                   case DbSchema::UpgradeResult::Success:
+                                   case DbSchema::UpgradeResult::IsCurrent:
+                                   case DbSchema::UpgradeResult::BackwardsCompatible:
+                                       result.status = Status::Ok;
+                                       break;
+                                   case DbSchema::UpgradeResult::Error:
+                                       result.status = Status::SchemaError;
+                                       break;
+                                   case DbSchema::UpgradeResult::Failed:
+                                       result.status = Status::DbError;
+                                       break;
+                                   case DbSchema::UpgradeResult::Incompatible:
+                                       result.status = Status::Incompatible;
+                                       break;
+                               }
+                               result.currentRevision = schema.currentVersion();
+                               return result;
+                           })
+                           .onFailed([] {
+                               qCWarning(DATABASE) << "Unable to initialise the database on its worker";
+                               return SchemaState{};
+                           })
+                           .result();
+
+    m_previousRevision = state.previousRevision;
+    m_currentRevision  = state.currentRevision;
+    changeStatus(state.status);
+    return state.status == Status::Ok;
 }
 
 void Database::changeStatus(Status status)
