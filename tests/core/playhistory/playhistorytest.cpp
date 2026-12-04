@@ -179,7 +179,7 @@ TEST(PlayHistorySchemaTest, MovesTheRevisionsOfOlderForkBuildsOutOfTheMainSchema
         ASSERT_TRUE(query.exec(u"INSERT INTO PlayHistory (Timestamp, Hash, Title) VALUES (1, 'abc', 'Song');"_s));
     }
 
-    ASSERT_TRUE(ForkSchema::splitLegacyRevisions(provider));
+    ASSERT_TRUE(ForkSchema::prepareDatabase(provider, MainSchemaVersion));
     EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), u"23"_s);
     EXPECT_EQ(settingValue(pool, u"ForkSchemaVersion"_s), u"4"_s);
 
@@ -193,7 +193,7 @@ TEST(PlayHistorySchemaTest, MovesTheRevisionsOfOlderForkBuildsOutOfTheMainSchema
     ASSERT_EQ(history.all().size(), 1U);
 
     // Running again leaves the split database alone
-    ASSERT_TRUE(ForkSchema::splitLegacyRevisions(provider));
+    ASSERT_TRUE(ForkSchema::prepareDatabase(provider, MainSchemaVersion));
     EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), QString::number(MainSchemaVersion));
 }
 
@@ -212,13 +212,84 @@ TEST(PlayHistorySchemaTest, AddsThePlayHistoryToAnUpstreamDatabase)
     DbSchema schema{provider};
     ASSERT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
 
-    ASSERT_TRUE(ForkSchema::splitLegacyRevisions(provider));
+    ASSERT_TRUE(ForkSchema::prepareDatabase(provider, MainSchemaVersion));
     EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), QString::number(MainSchemaVersion));
     EXPECT_TRUE(settingValue(pool, u"ForkSchemaVersion"_s).isEmpty());
 
     EXPECT_EQ(ForkSchema::upgradeDatabase(provider), DbSchema::UpgradeResult::Success);
     EXPECT_TRUE(hasColumn(pool, u"PlayHistory"_s, u"SourceID"_s));
     EXPECT_EQ(settingValue(pool, u"ForkSchemaVersion"_s), QString::number(ForkSchema::CurrentVersion));
+}
+
+TEST(PlayHistorySchemaTest, UndoesAnUpgradeByABuildFromBeforeTheSplit)
+{
+    ensureCoreApplication();
+    QTemporaryDir dir;
+
+    DbConnection::DbParams params;
+    params.type     = u"QSQLITE"_s;
+    params.filePath = dir.filePath(u"fooyin.db"_s);
+    auto pool       = DbConnectionPool::create(params, u"fooyin-playhistory-rollback"_s);
+    const DbConnectionHandler handler{pool};
+    const DbConnectionProvider provider{pool};
+
+    DbSchema schema{provider};
+    ASSERT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+    ASSERT_EQ(ForkSchema::upgradeDatabase(provider), DbSchema::UpgradeResult::Success);
+    const QString minCompat = settingValue(pool, u"MinCompatVersion"_s);
+
+    // What an older build does to it: reapply its fork revisions 26 and 27, which add nothing, and replace the views
+    {
+        QSqlQuery query{provider.db()};
+        ASSERT_TRUE(query.exec(u"UPDATE Settings SET Value = '27' WHERE Name IN ('SchemaVersion', "
+                               "'LastSchemaVersion', 'MinCompatVersion');"_s));
+        ASSERT_TRUE(query.exec(u"DROP VIEW TracksView;"_s));
+        ASSERT_TRUE(query.exec(u"CREATE VIEW TracksView AS SELECT TrackID FROM Tracks;"_s));
+        ASSERT_TRUE(query.exec(u"INSERT INTO PlayHistory (Timestamp, Hash, Title) VALUES (1, 'abc', 'Song');"_s));
+    }
+    ASSERT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Incompatible);
+
+    ASSERT_TRUE(ForkSchema::prepareDatabase(provider, MainSchemaVersion));
+    EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), QString::number(MainSchemaVersion));
+    EXPECT_EQ(settingValue(pool, u"LastSchemaVersion"_s), QString::number(MainSchemaVersion));
+    EXPECT_EQ(settingValue(pool, u"MinCompatVersion"_s), minCompat);
+    EXPECT_TRUE(hasColumn(pool, u"TracksView"_s, u"StatisticsKey"_s));
+
+    EXPECT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::IsCurrent);
+    EXPECT_EQ(ForkSchema::upgradeDatabase(provider), DbSchema::UpgradeResult::IsCurrent);
+
+    PlayHistoryDatabase history;
+    history.initialise(provider);
+    EXPECT_EQ(history.all().size(), 1U);
+}
+
+TEST(PlayHistorySchemaTest, LeavesANewerSchemaFromABuildThatKnowsAboutTheSplit)
+{
+    ensureCoreApplication();
+    QTemporaryDir dir;
+
+    DbConnection::DbParams params;
+    params.type     = u"QSQLITE"_s;
+    params.filePath = dir.filePath(u"fooyin.db"_s);
+    auto pool       = DbConnectionPool::create(params, u"fooyin-playhistory-newer"_s);
+    const DbConnectionHandler handler{pool};
+    const DbConnectionProvider provider{pool};
+
+    DbSchema schema{provider};
+    ASSERT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+    ASSERT_EQ(ForkSchema::upgradeDatabase(provider), DbSchema::UpgradeResult::Success);
+
+    // A later build with an upstream revision 26 records it along with the version
+    {
+        QSqlQuery query{provider.db()};
+        ASSERT_TRUE(query.exec(u"UPDATE Settings SET Value = '26' WHERE Name IN ('SchemaVersion', "
+                               "'LastSchemaVersion', 'MinCompatVersion', 'ForkMainSchemaVersion', "
+                               "'ForkMainLastSchemaVersion', 'ForkMainMinCompatVersion');"_s));
+    }
+
+    ASSERT_TRUE(ForkSchema::prepareDatabase(provider, MainSchemaVersion));
+    EXPECT_EQ(settingValue(pool, u"SchemaVersion"_s), u"26"_s);
+    EXPECT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Incompatible);
 }
 
 TEST_F(PlayHistoryTest, RecordsTheMetadataOfAPlayedTrack)

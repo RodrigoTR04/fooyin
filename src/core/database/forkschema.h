@@ -31,10 +31,15 @@ class DbConnectionProvider;
 namespace ForkSchema {
 constexpr auto CurrentVersion = 4;
 
-//! Older builds of the fork kept its revisions in dbschema.xml as revisions 24 to 27. Moves a database upgraded by
-//! one of those to the separate fork versions, rolling the main schema back to revision 23 so the upstream revisions
-//! that took those numbers get applied. Does nothing for any other database. Must run before the main upgrade.
-FYCORE_EXPORT bool splitLegacyRevisions(const DbConnectionProvider& dbProvider);
+//! Gets the database ready for the main schema upgrade to @p mainVersion. Must run before that upgrade.
+//!
+//! Builds from before the split kept the fork revisions in dbschema.xml as revisions 24 to 27. A database upgraded by
+//! one of those is moved to the separate fork versions, rolling the main schema back to revision 23 so the upstream
+//! revisions that took those numbers get applied. If one of those builds opens a database after the split, it applies
+//! its fork revisions again on top of the upstream ones, which changes nothing but the main version. That version is
+//! put back to what the last build that knew about the split left it at.
+FYCORE_EXPORT bool prepareDatabase(const DbConnectionProvider& dbProvider, int mainVersion);
+//! Upgrades the fork tables, then records the main schema versions for prepareDatabase().
 FYCORE_EXPORT DbSchema::UpgradeResult upgradeDatabase(const DbConnectionProvider& dbProvider,
                                                       int targetVersion = CurrentVersion);
 } // namespace ForkSchema

@@ -101,7 +101,7 @@ bool Database::initSchema()
                                    qCWarning(DATABASE) << "Unable to initialise the database on its worker";
                                    return result;
                                }
-                               if(!ForkSchema::splitLegacyRevisions(provider)) {
+                               if(!ForkSchema::prepareDatabase(provider, CurrentSchemaVersion)) {
                                    result.status = Status::DbError;
                                    return result;
                                }

@@ -20,12 +20,16 @@
 #include "forkschema.h"
 
 #include "settingsdatabase.h"
+#include "trackdatabase.h"
 
 #include <utils/database/dbconnectionprovider.h>
 #include <utils/database/dbquery.h>
 #include <utils/database/dbtransaction.h>
 
 #include <QLoggingCategory>
+
+#include <algorithm>
+#include <array>
 
 Q_LOGGING_CATEGORY(FORK_SCHEMA, "fy.db")
 
@@ -36,6 +40,12 @@ constexpr auto KeyPrefix = "Fork";
 constexpr auto LegacyBaseVersion = 23;
 constexpr auto LegacyLastVersion = 27;
 
+// The main schema version keys, as stored by DbSchema
+constexpr std::array MainVersionKeys{"SchemaVersion", "LastSchemaVersion", "MinCompatVersion"};
+// Where the main schema versions are copied to once the fork schema is up to date. Builds from before the split don't
+// know about these, so they're left behind if one of those builds upgrades the main schema.
+constexpr auto RecordedPrefix = "ForkMain";
+
 namespace {
 int storedVersion(const Fooyin::SettingsDatabase& settings, const QString& key)
 {
@@ -44,24 +54,19 @@ int storedVersion(const Fooyin::SettingsDatabase& settings, const QString& key)
     return isInt ? version : -1;
 }
 
+QString recordedKey(const char* key)
+{
+    return QString::fromLatin1(RecordedPrefix) + QString::fromLatin1(key);
+}
+
 bool hasPlayHistoryTable(const QSqlDatabase& db)
 {
     Fooyin::DbQuery query{db, u"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'PlayHistory';"_s};
     return query.exec() && query.next();
 }
-} // namespace
 
-namespace Fooyin::ForkSchema {
-bool splitLegacyRevisions(const DbConnectionProvider& dbProvider)
+bool splitLegacyRevisions(const Fooyin::DbConnectionProvider& dbProvider, const Fooyin::SettingsDatabase& settings)
 {
-    SettingsDatabase settings;
-    settings.initialise(dbProvider);
-
-    const QString prefix = QString::fromLatin1(KeyPrefix);
-    if(storedVersion(settings, prefix + u"SchemaVersion"_s) >= 0) {
-        return true;
-    }
-
     const int version = storedVersion(settings, u"SchemaVersion"_s);
     if(version <= LegacyBaseVersion || version > LegacyLastVersion || !hasPlayHistoryTable(dbProvider.db())) {
         return true;
@@ -71,7 +76,9 @@ bool splitLegacyRevisions(const DbConnectionProvider& dbProvider)
     qCInfo(FORK_SCHEMA) << "Moving fork DB schema revisions" << LegacyBaseVersion + 1 << "to" << version
                         << "to fork schema version" << forkVersion;
 
-    DbTransaction transaction{dbProvider.db()};
+    const QString prefix = QString::fromLatin1(KeyPrefix);
+
+    Fooyin::DbTransaction transaction{dbProvider.db()};
     if(!transaction) {
         return false;
     }
@@ -91,9 +98,77 @@ bool splitLegacyRevisions(const DbConnectionProvider& dbProvider)
     return transaction.commit();
 }
 
+bool undoLegacyUpgrade(const Fooyin::DbConnectionProvider& dbProvider, const Fooyin::SettingsDatabase& settings,
+                       int mainVersion)
+{
+    const int version  = storedVersion(settings, u"SchemaVersion"_s);
+    const int recorded = storedVersion(settings, recordedKey("SchemaVersion"));
+
+    // A build from before the split saw the main schema below its revision 27 and applied its own fork revisions on
+    // top, which only add what's already there. It can't have been a build that knows about the split, as that would
+    // have recorded the new version.
+    if(recorded < 0 || version <= recorded || version > LegacyLastVersion || version <= mainVersion) {
+        return true;
+    }
+
+    qCWarning(FORK_SCHEMA) << "DB schema version" << version << "was set by a build from before the fork schema split,"
+                           << "restoring version" << recorded;
+
+    Fooyin::DbTransaction transaction{dbProvider.db()};
+    if(!transaction) {
+        return false;
+    }
+
+    for(const char* key : MainVersionKeys) {
+        const int recordedValue = storedVersion(settings, recordedKey(key));
+        if(recordedValue < 0 || !settings.set(QString::fromLatin1(key), recordedValue)) {
+            transaction.rollback();
+            return false;
+        }
+    }
+
+    // The main upgrade only rebuilds the views when the version changes, and these are the older build's
+    Fooyin::TrackDatabase::dropViews(dbProvider.db());
+    Fooyin::TrackDatabase::insertViews(dbProvider.db());
+
+    return transaction.commit();
+}
+
+bool recordMainVersions(const Fooyin::SettingsDatabase& settings)
+{
+    return std::ranges::all_of(MainVersionKeys, [&settings](const char* key) {
+        const int value = storedVersion(settings, QString::fromLatin1(key));
+        return value >= 0 && settings.set(recordedKey(key), value);
+    });
+}
+} // namespace
+
+namespace Fooyin::ForkSchema {
+bool prepareDatabase(const DbConnectionProvider& dbProvider, int mainVersion)
+{
+    SettingsDatabase settings;
+    settings.initialise(dbProvider);
+
+    if(storedVersion(settings, QString::fromLatin1(KeyPrefix) + u"SchemaVersion"_s) < 0) {
+        return splitLegacyRevisions(dbProvider, settings);
+    }
+    return undoLegacyUpgrade(dbProvider, settings, mainVersion);
+}
+
 DbSchema::UpgradeResult upgradeDatabase(const DbConnectionProvider& dbProvider, int targetVersion)
 {
     DbSchema schema{dbProvider, QString::fromLatin1(KeyPrefix)};
-    return schema.upgradeDatabase(targetVersion, u"://forkschema.xml"_s);
+    const auto result = schema.upgradeDatabase(targetVersion, u"://forkschema.xml"_s);
+
+    if(result == DbSchema::UpgradeResult::Success || result == DbSchema::UpgradeResult::IsCurrent
+       || result == DbSchema::UpgradeResult::BackwardsCompatible) {
+        SettingsDatabase settings;
+        settings.initialise(dbProvider);
+        if(!recordMainVersions(settings)) {
+            qCWarning(FORK_SCHEMA) << "Unable to record the main DB schema versions";
+        }
+    }
+
+    return result;
 }
 } // namespace Fooyin::ForkSchema
