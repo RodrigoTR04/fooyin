@@ -108,7 +108,7 @@ ThemeAppearanceDialog::ThemeAppearanceDialog(QJsonObject appearance, const QPale
     , m_resetPart{new QPushButton(this)}
     , m_resetComponent{new QPushButton(tr("Reset component overrides"), this)}
     , m_error{new HintLabel(this)}
-    , m_buttons{new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this)}
+    , m_buttons{new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Apply, this)}
     , m_activeEditor{nullptr}
     , m_selectingPreview{false}
 {
@@ -228,6 +228,9 @@ ThemeAppearanceDialog::ThemeAppearanceDialog(QJsonObject appearance, const QPale
     QObject::connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     QObject::connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+    const auto* applyButton = m_buttons->button(QDialogButtonBox::Apply);
+    QObject::connect(applyButton, &QPushButton::clicked, this, &ThemeAppearanceDialog::apply);
+
     auto* targetLayout = new QHBoxLayout();
     targetLayout->addWidget(new QLabel(tr("Target") + u":"_s, this));
     targetLayout->addWidget(m_target);
@@ -321,6 +324,13 @@ QJsonObject ThemeAppearanceDialog::appearance() const
                                     overrides.isEmpty() ? QJsonValue{QJsonValue::Undefined} : overrides);
 }
 
+void ThemeAppearanceDialog::accept()
+{
+    if(apply()) {
+        QDialog::accept();
+    }
+}
+
 void ThemeAppearanceDialog::done(int result)
 {
     FyStateSettings stateSettings;
@@ -367,6 +377,18 @@ void ThemeAppearanceDialog::keyPressEvent(QKeyEvent* event)
         return;
     }
     QDialog::keyPressEvent(event);
+}
+
+bool ThemeAppearanceDialog::apply()
+{
+    m_properties->finishEditing();
+    updateValidation();
+
+    if(!m_buttons->button(QDialogButtonBox::Ok)->isEnabled()) {
+        return false;
+    }
+    Q_EMIT appearanceApplied(appearance());
+    return true;
 }
 
 void ThemeAppearanceDialog::addGeneralPage(const QPalette& palette, const QFont& font)
@@ -714,7 +736,6 @@ void ThemeAppearanceDialog::restoreNavigationState()
 
     const int target = m_target->findData(settings.value("Target"_L1, QString{}).toString());
     m_target->setCurrentIndex(std::max(0, target));
-    m_selectedState = settings.value("SelectedState"_L1).toString();
     m_componentFilter->setText(settings.value("ComponentFilter"_L1).toString());
 
     const auto selected        = settings.value("SelectedComponent"_L1, u"general"_s).toString();
@@ -764,7 +785,6 @@ void ThemeAppearanceDialog::saveNavigationState() const
     settings.beginGroup(DialogStateGroup);
     settings.setValue("Target"_L1, m_target->currentData());
     settings.setValue("SelectedComponent"_L1, navigationKey(m_components->currentItem()));
-    settings.setValue("SelectedState"_L1, m_selectedState);
     settings.setValue("ComponentFilter"_L1, m_componentFilter->text());
     settings.setValue("ExpandedComponents"_L1, expanded);
 }
@@ -786,6 +806,7 @@ void ThemeAppearanceDialog::updateValidation()
     }
     m_buttons->button(QDialogButtonBox::Ok)->setEnabled(firstError.isEmpty());
     m_buttons->button(QDialogButtonBox::Ok)->setToolTip(firstError);
+    m_buttons->button(QDialogButtonBox::Apply)->setEnabled(firstError.isEmpty());
 
     const auto error{firstError};
     m_error->setText(error);
