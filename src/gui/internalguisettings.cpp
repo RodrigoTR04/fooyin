@@ -157,6 +157,7 @@ GuiSettings::GuiSettings(SettingsManager* settingsManager)
     m_settings->createSetting<ABRepeatMarkerColourA>(QVariant{}, u"Interface/ABRepeatMarkerColourA"_s);
     m_settings->createSetting<ABRepeatMarkerColourB>(QVariant{}, u"Interface/ABRepeatMarkerColourB"_s);
     m_settings->createSetting<ABRepeatSeekOnAChange>(true, u"Playback/ABRepeatSeekOnAChange"_s);
+    m_settings->createSetting<Settings::Gui::ListenTimeUnit>(0, u"Statistics/ListenTimeUnit"_s);
     m_settings->createSetting<LoveHeartSize>(15, u"Interface/LoveHeartSize"_s);
     m_settings->createSetting<UseCustomLoveSymbols>(false, u"Interface/UseCustomLoveSymbols"_s);
     m_settings->createSetting<LovedSymbol>(defaultLoveSymbols().lovedSymbol, u"Interface/LovedSymbol"_s);

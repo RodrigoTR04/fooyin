@@ -21,6 +21,8 @@
 
 #include "statscharts.h"
 
+#include <gui/guisettings.h>
+
 #include <QColor>
 #include <QDate>
 #include <QFrame>
@@ -46,6 +48,8 @@ class QVBoxLayout;
 namespace Fooyin::Stats {
 //! Listening time as "3d 4h", "12h 34m" or "45m".
 QString formatListenTime(qint64 seconds);
+//! Listening time in the chosen @p unit, as "12.4d", "298.1h" or "17,886m". Auto is the same as above.
+QString formatListenTime(qint64 seconds, ListenTimeUnit unit);
 //! A span as "1:23:45" or "4:05".
 QString formatDuration(qint64 ms);
 //! A time of day given as a minute of the day, e.g. 1,125 as 18:45 in the locale's time format.

@@ -24,6 +24,9 @@
 #include "statscharts.h"
 #include "statswidgets.h"
 
+#include <gui/guisettings.h>
+#include <utils/settings/settingsmanager.h>
+
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateEdit>
@@ -201,9 +204,10 @@ QString minuteRange(const PlayHistoryStatsSession& session)
 }
 } // namespace
 
-ChartsDialog::ChartsDialog(StatisticsService* service, QWidget* parent)
+ChartsDialog::ChartsDialog(StatisticsService* service, SettingsManager* settings, QWidget* parent)
     : QDialog{parent}
     , m_service{service}
+    , m_settings{settings}
     , m_periods{new ChipBar(this)}
     , m_customButton{new QPushButton(tr("Custom range…"), this)}
     , m_yearButton{new QPushButton(this)}
@@ -266,7 +270,15 @@ ChartsDialog::ChartsDialog(StatisticsService* service, QWidget* parent)
     QObject::connect(m_service, &StatisticsService::historyChanged, m_reloadTimer, qOverload<>(&QTimer::start));
     QObject::connect(m_reloadTimer, &QTimer::timeout, this, &ChartsDialog::reloadSummary);
 
+    m_settings->subscribe<Settings::Gui::ListenTimeUnit>(this, [this]() { m_reloadTimer->start(); });
+
     loadSummary();
+}
+
+ListenTimeUnit ChartsDialog::listenTimeUnit() const
+{
+    return static_cast<ListenTimeUnit>(
+        std::clamp(m_settings->value<Settings::Gui::ListenTimeUnit>(), 0, static_cast<int>(ListenTimeUnit::Minutes)));
 }
 
 std::pair<QDate, QDate> ChartsDialog::resolveRange() const
@@ -447,8 +459,8 @@ void ChartsDialog::showStats(const PlayHistoryStats& current, const std::optiona
     layout->addRow(makeDays(stats));
     layout->addRow(makeListeningClock(stats), stackCards({makeHabits(stats), makeMostPlayed(stats)}));
     layout->addRow(makeDiscoveries(stats), stackCards({makeObsession(stats), makeRediscoveries(stats)}));
-    layout->addRow(makeCategories(stats), makeAudioQuality(stats));
-    layout->addRow(makeCompletedAlbums(stats), stackCards({makeDecades(stats), makeListenTime(stats)}));
+    layout->addRow(makeCategories(stats), makeListenTime(stats));
+    layout->addRow(makeCompletedAlbums(stats), stackCards({makeDecades(stats), makeAudioQuality(stats)}));
 
     setContent(content);
     m_exportButton->setEnabled(true);
@@ -484,7 +496,7 @@ QWidget* ChartsDialog::makeOverview(const PlayHistoryStats& stats, const std::op
     const bool hasPrevious = previous && !previous->isEmpty();
 
     auto* listens = new MiniTile(tr("Total listens"), number(stats.totalListens));
-    auto* time    = new MiniTile(tr("Total listen time"), formatListenTime(stats.listenSeconds));
+    auto* time    = new MiniTile(tr("Total listen time"), formatListenTime(stats.listenSeconds, listenTimeUnit()));
     auto* tracks  = new MiniTile(tr("Tracks"), number(stats.uniqueTracks));
     auto* artists = new MiniTile(tr("Artists"), number(stats.uniqueArtists));
     auto* days   = new MiniTile(tr("Days"), u"%1 / %2"_s.arg(number(stats.daysWithListens), number(stats.totalDays())));
@@ -968,11 +980,13 @@ QWidget* ChartsDialog::makeListenTime(const PlayHistoryStats& stats)
     const qint64 libraryMs = m_service->libraryInfo().durationMs;
     const double fraction  = libraryMs > 0 ? static_cast<double>(listenMs) / static_cast<double>(libraryMs) : 0.0;
 
+    const ListenTimeUnit unit = listenTimeUnit();
+
     auto* card = new StatsCard(tr("Total listen time"),
-                               tr("Total track duration: %1").arg(formatListenTime(libraryMs / 1000)));
+                               tr("Total track duration: %1").arg(formatListenTime(libraryMs / 1000, unit)));
 
     auto* gauge = new GaugeChart(card);
-    gauge->setValue(fraction, formatListenTime(listenMs / 1000),
+    gauge->setValue(fraction, formatListenTime(listenMs / 1000, unit),
                     QLocale().toString(fraction * 100.0, 'f', fraction >= 10 ? 0 : 1) + u"%"_s);
 
     auto* centred = new QHBoxLayout();

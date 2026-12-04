@@ -30,6 +30,7 @@ class ChartsDialog;
 class ListeningHistoryDevicesDialog;
 class MusicLibrary;
 class PlayHistory;
+class SettingsManager;
 class StatisticsService;
 class YearInReviewDialog;
 
@@ -49,6 +50,7 @@ private:
 
     PlayHistory* m_history;
     MusicLibrary* m_library;
+    SettingsManager* m_settings;
     StatisticsService* m_service;
     QPointer<ChartsDialog> m_chartsDialog;
     QPointer<YearInReviewDialog> m_yearDialog;

@@ -42,6 +42,7 @@ StatisticsMenu::StatisticsMenu(Application* core, ActionManager* actionManager, 
     : QObject{parent}
     , m_history{core->playHistory()}
     , m_library{core->library()}
+    , m_settings{core->settingsManager()}
     , m_service{new StatisticsService(m_history, m_library, covers, this)}
 {
     auto* statisticsMenu = actionManager->actionContainer(Constants::Menus::Statistics);
@@ -98,7 +99,7 @@ void StatisticsMenu::showCharts()
         return;
     }
 
-    m_chartsDialog = new ChartsDialog(m_service, Utils::getMainWindow());
+    m_chartsDialog = new ChartsDialog(m_service, m_settings, Utils::getMainWindow());
     m_chartsDialog->setAttribute(Qt::WA_DeleteOnClose);
     QObject::connect(m_chartsDialog, &ChartsDialog::yearInReviewRequested, this,
                      [this](int year) { showYearInReview(year); });
