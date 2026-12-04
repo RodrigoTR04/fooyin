@@ -21,6 +21,7 @@
 
 #include <core/playhistory/playhistory.h>
 #include <core/playhistory/playhistorystats.h>
+#include <gui/guisettings.h>
 
 #include <QDate>
 #include <QDialog>
@@ -34,6 +35,7 @@ class QTimer;
 class QVBoxLayout;
 
 namespace Fooyin {
+class SettingsManager;
 class StatisticsService;
 
 namespace Stats {
@@ -49,7 +51,7 @@ class ChartsDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit ChartsDialog(StatisticsService* service, QWidget* parent = nullptr);
+    explicit ChartsDialog(StatisticsService* service, SettingsManager* settings, QWidget* parent = nullptr);
 
 Q_SIGNALS:
     void yearInReviewRequested(int year);
@@ -99,7 +101,10 @@ private:
     QWidget* makeListenTime(const PlayHistoryStats& stats);
     QWidget* makeDecades(const PlayHistoryStats& stats);
 
+    [[nodiscard]] ListenTimeUnit listenTimeUnit() const;
+
     StatisticsService* m_service;
+    SettingsManager* m_settings;
 
     Stats::ChipBar* m_periods;
     QPushButton* m_customButton;

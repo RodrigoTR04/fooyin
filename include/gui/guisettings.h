@@ -65,6 +65,15 @@ struct ResolvedAppStyle
     }
 };
 
+//! How the total listen time in the listening statistics is expressed.
+enum class ListenTimeUnit : uint8_t
+{
+    Auto = 0,
+    Days,
+    Hours,
+    Minutes,
+};
+
 namespace Settings::Gui {
 Q_NAMESPACE_EXPORT(FYGUI_EXPORT)
 
@@ -151,6 +160,7 @@ enum GuiSettings : uint32_t
     UnlovedSymbol              = 69 | Type::String,
     LoveSymbolFont             = 70 | Type::Variant,
     TrackEditorAppearance      = 71 | Type::Variant,
+    ListenTimeUnit             = 72 | Type::Int,
 };
 Q_ENUM_NS(GuiSettings)
 } // namespace Settings::Gui

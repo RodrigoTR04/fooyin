@@ -82,6 +82,23 @@ QString formatListenTime(qint64 seconds)
     return tr("%1m").arg(minutes);
 }
 
+QString formatListenTime(qint64 seconds, ListenTimeUnit unit)
+{
+    const QLocale locale;
+
+    switch(unit) {
+        case ListenTimeUnit::Days:
+            return tr("%1d").arg(locale.toString(static_cast<double>(seconds) / 86400.0, 'f', 1));
+        case ListenTimeUnit::Hours:
+            return tr("%1h").arg(locale.toString(static_cast<double>(seconds) / 3600.0, 'f', 1));
+        case ListenTimeUnit::Minutes:
+            return tr("%1m").arg(locale.toString(seconds / 60));
+        case ListenTimeUnit::Auto:
+            break;
+    }
+    return formatListenTime(seconds);
+}
+
 QString formatDuration(qint64 ms)
 {
     const qint64 seconds = ms / 1000;

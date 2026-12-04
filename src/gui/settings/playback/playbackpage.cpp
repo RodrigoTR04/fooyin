@@ -72,6 +72,7 @@ private:
     QCheckBox* m_skipUnavailable;
     QCheckBox* m_stopIfActiveDeleted;
     QComboBox* m_listeningHistoryMode;
+    QComboBox* m_listenTimeUnit;
 
     QSpinBox* m_seekStep;
     QSpinBox* m_seekStepLarge;
@@ -102,6 +103,7 @@ PlaybackPageWidget::PlaybackPageWidget(SettingsManager* settings)
     , m_skipUnavailable{new QCheckBox(tr("Skip unavailable tracks"), this)}
     , m_stopIfActiveDeleted{new QCheckBox(tr("Stop playback if the active playlist is deleted"), this)}
     , m_listeningHistoryMode{new QComboBox(this)}
+    , m_listenTimeUnit{new QComboBox(this)}
     , m_seekStep{new QSpinBox(this)}
     , m_seekStepLarge{new QSpinBox(this)}
     , m_volumeStep{new QDoubleSpinBox(this)}
@@ -128,6 +130,12 @@ PlaybackPageWidget::PlaybackPageWidget(SettingsManager* settings)
     m_listeningHistoryMode->addItem(tr("Off"), static_cast<int>(ListeningHistoryMode::Off));
     m_listeningHistoryMode->addItem(tr("Totals only"), static_cast<int>(ListeningHistoryMode::TotalsOnly));
     m_listeningHistoryMode->addItem(tr("Full history"), static_cast<int>(ListeningHistoryMode::FullHistory));
+
+    m_listenTimeUnit->addItem(tr("Automatic"), static_cast<int>(ListenTimeUnit::Auto));
+    m_listenTimeUnit->addItem(tr("Days"), static_cast<int>(ListenTimeUnit::Days));
+    m_listenTimeUnit->addItem(tr("Hours"), static_cast<int>(ListenTimeUnit::Hours));
+    m_listenTimeUnit->addItem(tr("Minutes"), static_cast<int>(ListenTimeUnit::Minutes));
+    m_listenTimeUnit->setToolTip(tr("The unit used for the total listen time in the listening statistics"));
 
     QObject::connect(m_restoreActivePlaylistState, &QCheckBox::toggled, this, &PlaybackPageWidget::updateWidgetState);
     QObject::connect(m_stopAfterCurrent, &QCheckBox::toggled, this, &PlaybackPageWidget::updateWidgetState);
@@ -161,6 +169,8 @@ PlaybackPageWidget::PlaybackPageWidget(SettingsManager* settings)
     generalGroupLayout->addWidget(m_stopIfActiveDeleted, row++, 0, 1, 4);
     generalGroupLayout->addWidget(new QLabel(tr("Listening statistics") + u":"_s, this), row, 0);
     generalGroupLayout->addWidget(m_listeningHistoryMode, row++, 1, 1, 3);
+    generalGroupLayout->addWidget(new QLabel(tr("Total listen time unit") + u":"_s, this), row, 0);
+    generalGroupLayout->addWidget(m_listenTimeUnit, row++, 1, 1, 3);
     generalGroupLayout->addWidget(m_playedSlider, row++, 0, 1, 4);
     generalGroupLayout->addWidget(m_playedTimeSlider, row++, 0, 1, 4);
     generalGroupLayout->setColumnStretch(1, 1);
@@ -264,6 +274,8 @@ void PlaybackPageWidget::load()
     m_stopIfActiveDeleted->setChecked(m_settings->value<Settings::Core::StopIfActivePlaylistDeleted>());
     m_listeningHistoryMode->setCurrentIndex(
         std::clamp(m_settings->value<Settings::Core::ListeningHistoryMode>(), 0, 2));
+    m_listenTimeUnit->setCurrentIndex(
+        std::clamp(m_settings->value<Settings::Gui::ListenTimeUnit>(), 0, m_listenTimeUnit->count() - 1));
 
     m_seekStep->setValue(m_settings->value<Settings::Gui::SeekStepSmall>());
     m_seekStepLarge->setValue(m_settings->value<Settings::Gui::SeekStepLarge>());
@@ -305,6 +317,7 @@ void PlaybackPageWidget::apply()
     m_settings->set<Settings::Core::Internal::PlaylistSkipUnavailable>(m_skipUnavailable->isChecked());
     m_settings->set<Settings::Core::StopIfActivePlaylistDeleted>(m_stopIfActiveDeleted->isChecked());
     m_settings->set<Settings::Core::ListeningHistoryMode>(m_listeningHistoryMode->currentData().toInt());
+    m_settings->set<Settings::Gui::ListenTimeUnit>(m_listenTimeUnit->currentData().toInt());
 
     m_settings->set<Settings::Gui::SeekStepSmall>(m_seekStep->value());
     m_settings->set<Settings::Gui::SeekStepLarge>(m_seekStepLarge->value());
@@ -348,6 +361,7 @@ void PlaybackPageWidget::reset()
     m_settings->reset<Settings::Core::Internal::PlaylistSkipUnavailable>();
     m_settings->reset<Settings::Core::StopIfActivePlaylistDeleted>();
     m_settings->reset<Settings::Core::ListeningHistoryMode>();
+    m_settings->reset<Settings::Gui::ListenTimeUnit>();
     m_settings->reset<Settings::Gui::SeekStepSmall>();
     m_settings->reset<Settings::Gui::SeekStepLarge>();
     m_settings->reset<Settings::Gui::VolumeStep>();
