@@ -80,7 +80,7 @@ int normaliseSupersampleFactor(int factor)
 }
 } // namespace
 
-WaveBarWidget::WaveBarWidget(std::shared_ptr<AudioLoader> audioLoader, DbConnectionPoolPtr dbPool,
+WaveBarWidget::WaveBarWidget(std::shared_ptr<AudioLoader> audioLoader, std::shared_ptr<WaveBarCache> cache,
                              ActionManager* actionManager, PlayerController* playerController,
                              TrackSelectionController* trackSelection, CoverRepository* coverRepository,
                              SettingsManager* settings, QWidget* parent)
@@ -93,7 +93,7 @@ WaveBarWidget::WaveBarWidget(std::shared_ptr<AudioLoader> audioLoader, DbConnect
                                                    trackSelection, this)}
     , m_container{new SeekContainer(m_playerController, this)}
     , m_seekbar{new WaveSeekBar(playerController, settings, this)}
-    , m_builder{std::make_unique<WaveformBuilder>(std::move(audioLoader), std::move(dbPool), settings, this)}
+    , m_builder{std::make_unique<WaveformBuilder>(std::move(audioLoader), std::move(cache), settings, this)}
 {
     setMinimumSize(100, 20);
     resize(100, 100);
@@ -409,13 +409,15 @@ WaveBarWidget::ConfigData WaveBarWidget::configFromLayout(const QJsonObject& lay
             auto colours = Colours{};
 
             const auto setColour = [&layout, &colours](const QString& key, Colours::Type type) {
-                if(!layout.contains(key)) {
-                    return;
-                }
-
-                const QColor loadedColour{layout.value(key).toString()};
-                if(loadedColour.isValid()) {
+                const auto value = layout.value(key);
+                if(value.isString()) {
+                    const QColor loadedColour{value.toString()};
                     colours.setColour(type, loadedColour);
+                }
+                else if(value.isObject()) {
+                    if(const auto brush = readBrushSource(value, key)) {
+                        colours.setBrush(type, *brush);
+                    }
                 }
             };
 
@@ -437,9 +439,7 @@ WaveBarWidget::ConfigData WaveBarWidget::configFromLayout(const QJsonObject& lay
             setColour(u"SeekingCursorColour"_s, Colours::Type::SeekingCursor);
             setColour(u"PlayedThresholdColour"_s, Colours::Type::PlayedThreshold);
 
-            if(!colours.isEmpty()) {
-                config.colourOptions = QVariant::fromValue(colours);
-            }
+            config.colourOptions = colours.isEmpty() ? QVariant{} : QVariant::fromValue(colours);
         }
         else {
             config.colourOptions = QVariant{};
@@ -501,7 +501,8 @@ void WaveBarWidget::saveConfigToLayout(const ConfigData& config, QJsonObject& la
     const auto colours    = config.colourOptions.value<Colours>();
     const auto saveColour = [&layout, &colours](const QString& key, Colours::Type type) {
         if(colours.hasOverride(type)) {
-            layout[key] = colours.waveColours.value(type).name(QColor::HexArgb);
+            layout[key] = Colours::supportsGradient(type) ? QJsonValue{brushSourceToJson(colours.brush(type))}
+                                                          : QJsonValue{colours.colour(type).name(QColor::HexArgb)};
         }
         else {
             layout.remove(key);

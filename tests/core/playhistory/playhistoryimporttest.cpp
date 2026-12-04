@@ -19,6 +19,7 @@
 
 #include "core/playhistory/playhistoryimport.h"
 #include "core/database/dbschema.h"
+#include "core/database/forkschema.h"
 #include "core/database/playhistorydatabase.h"
 #include "core/playhistory/zipreader.h"
 
@@ -48,7 +49,7 @@
 
 using namespace Qt::StringLiterals;
 
-constexpr auto CurrentSchemaVersion = 27;
+constexpr auto MainSchemaVersion = 25;
 
 namespace Fooyin::Testing {
 namespace {
@@ -81,8 +82,10 @@ DbConnectionPoolPtr createDbPool(const QString& dbPath)
     EXPECT_TRUE(handler.hasConnection());
 
     DbSchema schema{DbConnectionProvider{pool}};
-    const auto result = schema.upgradeDatabase(CurrentSchemaVersion, u"://dbschema.xml"_s);
+    const auto result = schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s);
     EXPECT_TRUE(result == DbSchema::UpgradeResult::Success || result == DbSchema::UpgradeResult::IsCurrent);
+    const auto forkResult = ForkSchema::upgradeDatabase(DbConnectionProvider{pool});
+    EXPECT_TRUE(forkResult == DbSchema::UpgradeResult::Success || forkResult == DbSchema::UpgradeResult::IsCurrent);
 
     return pool;
 }
@@ -1274,7 +1277,8 @@ TEST_F(PlayHistoryImportTest, ListensFromBeforeTheUpgradeWereRecordedHere)
     const DbConnectionHandler handler{pool};
 
     DbSchema schema{DbConnectionProvider{pool}};
-    ASSERT_EQ(schema.upgradeDatabase(26, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+    ASSERT_EQ(schema.upgradeDatabase(MainSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+    ASSERT_EQ(ForkSchema::upgradeDatabase(DbConnectionProvider{pool}, 3), DbSchema::UpgradeResult::Success);
 
     {
         QSqlQuery query{DbConnectionProvider{pool}.db()};
@@ -1282,7 +1286,7 @@ TEST_F(PlayHistoryImportTest, ListensFromBeforeTheUpgradeWereRecordedHere)
             query.exec(u"INSERT INTO PlayHistory (Timestamp, Hash, Title) VALUES (%1, 'abc', 'Song');"_s.arg(at(1))));
     }
 
-    ASSERT_EQ(schema.upgradeDatabase(CurrentSchemaVersion, u"://dbschema.xml"_s), DbSchema::UpgradeResult::Success);
+    ASSERT_EQ(ForkSchema::upgradeDatabase(DbConnectionProvider{pool}), DbSchema::UpgradeResult::Success);
 
     PlayHistoryDatabase database;
     database.initialise(DbConnectionProvider{pool});

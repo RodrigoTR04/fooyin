@@ -89,7 +89,7 @@ fooyin_add_test(test_playbackcursor core/playback/playbackcursortest.cpp)
 fooyin_add_test(test_playbackprogresstracker core/playback/playbackprogresstrackertest.cpp)
 fooyin_add_test(test_playbackqueue core/playback/playbackqueuetest.cpp)
 fooyin_add_test(test_playbacksession core/playback/playbacksessiontest.cpp)
-fooyin_add_test(test_playercontroller core/playback/playercontrollertest.cpp)
+fooyin_add_test(test_playercontroller core/playback/playercontrollertest.cpp ${CMAKE_SOURCE_DIR}/data/data.qrc)
 fooyin_add_test(test_playlistnavigator core/playback/playlistnavigatortest.cpp)
 
 fooyin_add_test(test_playhistory core/playhistory/playhistorytest.cpp ${CMAKE_SOURCE_DIR}/data/data.qrc)
@@ -97,7 +97,10 @@ fooyin_add_test(test_playhistorystats core/playhistory/playhistorystatstest.cpp)
 fooyin_add_test(test_playhistoryimport core/playhistory/playhistoryimporttest.cpp ${CMAKE_SOURCE_DIR}/data/data.qrc)
 target_link_libraries(test_playhistoryimport PRIVATE ZLIB::ZLIB)
 
+fooyin_add_test(test_cuedocument core/playlist/cuedocumenttest.cpp)
+fooyin_add_test(test_cuemetadata core/playlist/cuemetadatatest.cpp)
 fooyin_add_test(test_cueparser core/playlist/cueparsertest.cpp data/playlists.qrc)
+fooyin_add_test(test_cuewriter core/playlist/cuewritertest.cpp ${CMAKE_SOURCE_DIR}/src/core/playlist/cuewriter.cpp)
 fooyin_add_test(test_m3uparser core/playlist/m3uparsertest.cpp data/playlists.qrc)
 fooyin_add_test(test_plsparser core/playlist/plsparsertest.cpp data/playlists.qrc)
 fooyin_add_test(test_playlistchangeset core/playlist/playlistchangesettest.cpp)
@@ -136,6 +139,7 @@ fooyin_add_test(test_filtercontroller gui/filters/filtercontrollertest.cpp)
 fooyin_add_test(test_filterpipeline gui/filters/filterpipelinetest.cpp)
 
 fooyin_add_test(test_helpers utils/helperstest.cpp)
+fooyin_add_test(test_dbexecutor utils/dbexecutortest.cpp)
 fooyin_add_test(test_dbtransaction utils/dbtransactiontest.cpp)
 
 if(TARGET fileops)
@@ -227,6 +231,7 @@ if(TARGET cdda)
         ${CMAKE_SOURCE_DIR}/src/plugins/cdda/cddadecoder.cpp
         ${CMAKE_SOURCE_DIR}/src/plugins/cdda/cddadrivesettings.cpp
         ${CMAKE_SOURCE_DIR}/src/plugins/cdda/cddadrivemanager.cpp
+        ${CMAKE_SOURCE_DIR}/src/plugins/cdda/cddapregap.cpp
         ${CMAKE_SOURCE_DIR}/src/plugins/cdda/cddasectorreader.cpp
         ${CMAKE_SOURCE_DIR}/src/plugins/cdda/cddatoc.cpp
         ${CMAKE_SOURCE_DIR}/src/plugins/cdda/cddaurl.cpp

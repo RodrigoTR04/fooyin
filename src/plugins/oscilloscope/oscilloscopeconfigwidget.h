@@ -29,6 +29,7 @@ class QGroupBox;
 
 namespace Fooyin {
 class BackgroundConfigWidget;
+class BrushSourceButton;
 class ColourButton;
 
 namespace Oscilloscope {
@@ -51,9 +52,10 @@ private:
     QComboBox* m_updateFps;
     QComboBox* m_downmixMode;
     QCheckBox* m_showZeroLine;
+    QCheckBox* m_clearWhenPaused;
     QGroupBox* m_colourGroup;
-    ColourButton* m_backgroundColour;
-    ColourButton* m_waveformColour;
+    BrushSourceButton* m_backgroundColour;
+    BrushSourceButton* m_waveformColour;
     ColourButton* m_zeroLineColour;
     BackgroundConfigWidget* m_background;
 };

@@ -21,13 +21,13 @@
 
 #include "vumetercolours.h"
 
-#include <core/player/playercontroller.h>
+#include <core/engine/enginecontroller.h>
+#include <gui/brushsource.h>
 #include <gui/configdialog.h>
 #include <gui/coverprovider.h>
 #include <gui/frametimer.h>
 #include <gui/guisettings.h>
 #include <gui/widgets/backgroundimagesource.h>
-#include <gui/widgets/gradienteditor.h>
 #include <gui/widgets/widgetbackground.h>
 #include <utils/settings/settingsmanager.h>
 #include <utils/timeconstants.h>
@@ -73,6 +73,7 @@ constexpr auto BarSizeKey               = u"BarSize";
 constexpr auto BarSpacingKey            = u"BarSpacing";
 constexpr auto BarSectionsKey           = u"BarSections";
 constexpr auto SectionSpacingKey        = u"SectionSpacing";
+constexpr auto ClearWhenPausedKey       = u"ClearWhenPaused";
 constexpr auto MeterColoursKey          = u"Colours";
 constexpr auto BackgroundKey            = u"Background";
 
@@ -123,7 +124,7 @@ namespace Fooyin::VuMeter {
 class VuMeterWidgetPrivate
 {
 public:
-    explicit VuMeterWidgetPrivate(VuMeterWidget* self, VuMeterWidget::Type type, PlayerController* playerController);
+    explicit VuMeterWidgetPrivate(VuMeterWidget* self, VuMeterWidget::Type type, EngineController* engine);
 
     void reset();
     void updateSize();
@@ -157,10 +158,9 @@ public:
                             float start) const;
     void drawVerticalBars(QPainter& painter, float x, float channelLevel, float channelSize, float start) const;
 
-    void playStateChanged(Player::PlayState state);
+    void engineStateChanged(Engine::PlaybackState state);
 
     VuMeterWidget* m_self;
-    PlayerController* m_playerController;
 
     AudioFormat m_format;
     std::array<float, MaxChannels> m_channelDbLevels;
@@ -195,9 +195,10 @@ public:
     bool m_drawChannelLabels{false};
     bool m_changingTrack{false};
     bool m_stopping{false};
+    bool m_paused{false};
 
     Colours m_colours;
-    QLinearGradient m_gradient;
+    QBrush m_gradient;
     QPixmap m_staticLayer;
     QSize m_staticLayerSize;
     qreal m_staticLayerDpr{1.0};
@@ -210,20 +211,20 @@ public:
     std::array<float, MaxChannels> m_previousChannelPeaks{0.0F};
 };
 
-VuMeterWidgetPrivate::VuMeterWidgetPrivate(VuMeterWidget* self, VuMeterWidget::Type type,
-                                           PlayerController* playerController)
+VuMeterWidgetPrivate::VuMeterWidgetPrivate(VuMeterWidget* self, VuMeterWidget::Type type, EngineController* engine)
     : m_self{self}
-    , m_playerController{playerController}
     , m_type{type}
 {
     m_format.setSampleFormat(SampleFormat::F32);
 
-    playStateChanged(m_playerController->playState());
+    engineStateChanged(engine->engineState());
 
-    QObject::connect(m_playerController, &PlayerController::playStateChanged, m_self,
-                     [this]() { playStateChanged(m_playerController->playState()); });
-    QObject::connect(m_playerController, &PlayerController::currentTrackChanged, m_self,
-                     [this]() { playStateChanged(m_playerController->playState()); });
+    QObject::connect(engine, &EngineController::engineStateChanged, m_self,
+                     [this](Engine::PlaybackState state) { engineStateChanged(state); });
+    QObject::connect(engine, &EngineController::trackChanged, m_self, [this]() {
+        m_changingTrack = true;
+        updateSize();
+    });
 
     reset();
     updateSize();
@@ -446,18 +447,9 @@ QRect VuMeterWidgetPrivate::calculateUpdateRect(int channel)
 
 void VuMeterWidgetPrivate::createGradient()
 {
-    QLinearGradient pattern;
-
-    if(m_orientation == Qt::Horizontal) {
-        pattern = {m_meterX, 0, m_meterX + m_meterWidth, 0};
-    }
-    else {
-        pattern = {0, m_meterY + m_meterHeight, 0, m_meterY};
-    }
-
-    setGradientColours(pattern, m_colours.gradient(m_self->palette()));
-
-    m_gradient = pattern;
+    const QRectF bounds{m_meterX, m_meterY, m_meterWidth, m_meterHeight};
+    m_gradient = resolveBrush(m_colours.gradient(), m_self->palette(), QPalette::Active, bounds, m_orientation,
+                              m_orientation == Qt::Vertical);
 }
 
 void VuMeterWidgetPrivate::setUpdateFps(int fps)
@@ -788,43 +780,51 @@ void VuMeterWidgetPrivate::drawVerticalBars(QPainter& painter, float x, float ch
     }
 }
 
-void VuMeterWidgetPrivate::playStateChanged(Player::PlayState state)
+void VuMeterWidgetPrivate::engineStateChanged(Engine::PlaybackState state)
 {
+    m_paused        = state == Engine::PlaybackState::Paused;
     m_changingTrack = true;
     updateSize();
 
     switch(state) {
-        case Player::PlayState::Playing:
+        case Engine::PlaybackState::Playing:
             m_stopping = false;
             m_updateTimer.start(m_updateFps, m_self);
             m_elapsedTimer.start();
             break;
-        case Player::PlayState::Paused:
-            // Pause is requested optimistically by PlayerController; audio may
-            // still be fading out on the engine. Keep repaint timer alive
-            // until levels naturally decay to zero.
+        case Engine::PlaybackState::Paused:
+            if(!m_self->currentConfig().clearWhenPaused) {
+                m_updateTimer.stop();
+                break;
+            }
             m_stopping = true;
             if(!m_updateTimer.isActive()) {
                 m_updateTimer.start(m_updateFps, m_self);
                 m_elapsedTimer.start();
             }
             break;
-        case Player::PlayState::Stopped:
-            if(m_updateTimer.isActive()) {
+        case Engine::PlaybackState::Error:
+        case Engine::PlaybackState::Stopped:
+            if(m_updateTimer.isActive() || !m_self->currentConfig().clearWhenPaused) {
                 m_stopping = true;
+                if(!m_updateTimer.isActive()) {
+                    m_updateTimer.start(m_updateFps, m_self);
+                    m_elapsedTimer.start();
+                }
             }
             break;
     }
 }
 
-VuMeterWidget::VuMeterWidget(Type type, PlayerController* playerController, CoverRepository* coverRepository,
-                             TrackSelectionController* selectionController, SettingsManager* settings, QWidget* parent)
+VuMeterWidget::VuMeterWidget(Type type, EngineController* engine, PlayerController* playerController,
+                             CoverRepository* coverRepository, TrackSelectionController* selectionController,
+                             SettingsManager* settings, QWidget* parent)
     : FyWidget{parent}
     , m_settings{settings}
     , m_backgroundSource{new BackgroundImageSource(new CoverProvider(coverRepository, this), playerController,
                                                    selectionController, this)}
     , m_background{new WidgetBackground(this)}
-    , p{std::make_unique<VuMeterWidgetPrivate>(this, type, playerController)}
+    , p{std::make_unique<VuMeterWidgetPrivate>(this, type, engine)}
 {
     setObjectName(VuMeterWidget::name());
     m_config = defaultConfig();
@@ -834,12 +834,7 @@ VuMeterWidget::VuMeterWidget(Type type, PlayerController* playerController, Cove
                      &WidgetBackground::setPixmap);
 
     auto updateThemeColours = [this]() {
-        if(m_config.meterColours.isValid() && m_config.meterColours.canConvert<Colours>()
-           && !m_config.meterColours.value<Colours>().isEmpty()) {
-            return;
-        }
-
-        p->m_colours = Colours{};
+        p->m_colours = m_config.meterColours.canConvert<Colours>() ? m_config.meterColours.value<Colours>() : Colours{};
         p->createGradient();
         p->invalidateStaticLayer();
         update();
@@ -947,6 +942,10 @@ void VuMeterWidget::populateContextMenu(QMenu* menu)
 
 void VuMeterWidget::renderLevel(const LevelFrame& frame)
 {
+    if(!m_config.clearWhenPaused && p->m_paused) {
+        return;
+    }
+
     if(!p->m_updateTimer.isActive()) {
         // Keep metering responsive even when transport state changed before the
         // final fade-out buffers are consumed
@@ -1094,13 +1093,14 @@ VuMeterWidget::ConfigData VuMeterWidget::defaultConfig() const
     config.rightAlignScaleLabels
         = m_settings->fileValue(settingsKey(RightAlignScaleLabelsKey), config.rightAlignScaleLabels).toBool();
 
-    config.updateFps      = m_settings->fileValue(settingsKey(UpdateFpsKey), config.updateFps).toInt();
-    config.channelSpacing = m_settings->fileValue(settingsKey(ChannelSpacingKey), config.channelSpacing).toInt();
-    config.barSize        = m_settings->fileValue(settingsKey(BarSizeKey), config.barSize).toInt();
-    config.barSpacing     = m_settings->fileValue(settingsKey(BarSpacingKey), config.barSpacing).toInt();
-    config.barSections    = m_settings->fileValue(settingsKey(BarSectionsKey), config.barSections).toInt();
-    config.sectionSpacing = m_settings->fileValue(settingsKey(SectionSpacingKey), config.sectionSpacing).toInt();
-    config.meterColours   = m_settings->fileValue(settingsKey(MeterColoursKey), config.meterColours);
+    config.updateFps       = m_settings->fileValue(settingsKey(UpdateFpsKey), config.updateFps).toInt();
+    config.channelSpacing  = m_settings->fileValue(settingsKey(ChannelSpacingKey), config.channelSpacing).toInt();
+    config.barSize         = m_settings->fileValue(settingsKey(BarSizeKey), config.barSize).toInt();
+    config.barSpacing      = m_settings->fileValue(settingsKey(BarSpacingKey), config.barSpacing).toInt();
+    config.barSections     = m_settings->fileValue(settingsKey(BarSectionsKey), config.barSections).toInt();
+    config.sectionSpacing  = m_settings->fileValue(settingsKey(SectionSpacingKey), config.sectionSpacing).toInt();
+    config.clearWhenPaused = m_settings->fileValue(settingsKey(ClearWhenPausedKey), config.clearWhenPaused).toBool();
+    config.meterColours    = m_settings->fileValue(settingsKey(MeterColoursKey), config.meterColours);
     config.background.loadLayout(
         QJsonObject::fromVariantMap(m_settings->fileValue(settingsKey(BackgroundKey)).toMap()));
 
@@ -1148,6 +1148,7 @@ void VuMeterWidget::saveDefaults(const ConfigData& config) const
     m_settings->fileSet(settingsKey(BarSpacingKey), validated.barSpacing);
     m_settings->fileSet(settingsKey(BarSectionsKey), validated.barSections);
     m_settings->fileSet(settingsKey(SectionSpacingKey), validated.sectionSpacing);
+    m_settings->fileSet(settingsKey(ClearWhenPausedKey), validated.clearWhenPaused);
     m_settings->fileSet(settingsKey(MeterColoursKey), validated.meterColours);
 
     QJsonObject background;
@@ -1174,6 +1175,7 @@ void VuMeterWidget::clearSavedDefaults() const
     m_settings->fileRemove(settingsKey(BarSpacingKey));
     m_settings->fileRemove(settingsKey(BarSectionsKey));
     m_settings->fileRemove(settingsKey(SectionSpacingKey));
+    m_settings->fileRemove(settingsKey(ClearWhenPausedKey));
     m_settings->fileRemove(settingsKey(MeterColoursKey));
     m_settings->fileRemove(settingsKey(BackgroundKey));
 }
@@ -1225,6 +1227,10 @@ void VuMeterWidget::applyConfig(const ConfigData& config)
     p->updateSize();
     update();
 
+    if(p->m_paused) {
+        p->engineStateChanged(Engine::PlaybackState::Paused);
+    }
+
     Q_EMIT configChanged();
 }
 
@@ -1260,12 +1266,13 @@ VuMeterWidget::ConfigData VuMeterWidget::configFromLayout(const QJsonObject& lay
         config.showRightLabels  = false;
     }
 
-    config.updateFps      = layout.value("UpdateFps"_L1).toInt(config.updateFps);
-    config.channelSpacing = layout.value("ChannelSpacing"_L1).toInt(config.channelSpacing);
-    config.barSize        = layout.value("BarSize"_L1).toInt(config.barSize);
-    config.barSpacing     = layout.value("BarSpacing"_L1).toInt(config.barSpacing);
-    config.barSections    = layout.value("BarSections"_L1).toInt(config.barSections);
-    config.sectionSpacing = layout.value("SectionSpacing"_L1).toInt(config.sectionSpacing);
+    config.updateFps       = layout.value("UpdateFps"_L1).toInt(config.updateFps);
+    config.channelSpacing  = layout.value("ChannelSpacing"_L1).toInt(config.channelSpacing);
+    config.barSize         = layout.value("BarSize"_L1).toInt(config.barSize);
+    config.barSpacing      = layout.value("BarSpacing"_L1).toInt(config.barSpacing);
+    config.barSections     = layout.value("BarSections"_L1).toInt(config.barSections);
+    config.sectionSpacing  = layout.value("SectionSpacing"_L1).toInt(config.sectionSpacing);
+    config.clearWhenPaused = layout.value("ClearWhenPaused"_L1).toBool(config.clearWhenPaused);
     config.background.loadLayout(layout.value("Background"_L1).toObject());
 
     if(layout.contains("UseCustomColours"_L1)) {
@@ -1283,12 +1290,27 @@ VuMeterWidget::ConfigData VuMeterWidget::configFromLayout(const QJsonObject& lay
                 }
             };
 
-            setColour(u"BackgroundColour"_s, Colours::Type::Background);
+            const auto background = layout.value("BackgroundColour"_L1);
+            if(background.isString()) {
+                if(const QColor colour{background.toString()}; colour.isValid()) {
+                    colours.background = colour;
+                }
+            }
+            else if(background.isObject()) {
+                if(const auto brush = readBrushSource(background, QString{})) {
+                    colours.background = *brush;
+                }
+            }
             setColour(u"PeakColour"_s, Colours::Type::Peak);
             setColour(u"LegendColour"_s, Colours::Type::Legend);
             setColour(u"GridlinesColour"_s, Colours::Type::Gridlines);
 
-            if(const QJsonValue value = layout.value("BarGradientColours"_L1); value.isArray()) {
+            if(layout.contains("BarGradient"_L1)) {
+                if(const auto brush = readBrushSource(layout.value("BarGradient"_L1), QString{})) {
+                    colours.setGradient(*brush);
+                }
+            }
+            else if(const QJsonValue value = layout.value("BarGradientColours"_L1); value.isArray()) {
                 std::vector<QColor> gradient;
                 const QJsonArray array = value.toArray();
                 for(const auto& colourValue : array) {
@@ -1297,7 +1319,7 @@ VuMeterWidget::ConfigData VuMeterWidget::configFromLayout(const QJsonObject& lay
                         gradient.push_back(colour);
                     }
                 }
-                colours.setGradient(gradient);
+                colours.setLegacyGradient(gradient);
             }
             else {
                 std::vector<QColor> gradient;
@@ -1309,12 +1331,10 @@ VuMeterWidget::ConfigData VuMeterWidget::configFromLayout(const QJsonObject& lay
                 if(secondColour.isValid()) {
                     gradient.push_back(secondColour);
                 }
-                colours.setGradient(gradient);
+                colours.setLegacyGradient(gradient);
             }
 
-            if(!colours.isEmpty()) {
-                config.meterColours = QVariant::fromValue(colours);
-            }
+            config.meterColours = colours.isEmpty() ? QVariant{} : QVariant::fromValue(colours);
         }
         else {
             config.meterColours = QVariant{};
@@ -1336,12 +1356,13 @@ void VuMeterWidget::saveConfigToLayout(const ConfigData& config, QJsonObject& la
     layout["ShowRightLabels"_L1]       = config.showRightLabels;
     layout["RightAlignScaleLabels"_L1] = config.rightAlignScaleLabels;
     layout.remove("ShowLegend"_L1);
-    layout["UpdateFps"_L1]      = config.updateFps;
-    layout["ChannelSpacing"_L1] = config.channelSpacing;
-    layout["BarSize"_L1]        = config.barSize;
-    layout["BarSpacing"_L1]     = config.barSpacing;
-    layout["BarSections"_L1]    = config.barSections;
-    layout["SectionSpacing"_L1] = config.sectionSpacing;
+    layout["UpdateFps"_L1]       = config.updateFps;
+    layout["ChannelSpacing"_L1]  = config.channelSpacing;
+    layout["BarSize"_L1]         = config.barSize;
+    layout["BarSpacing"_L1]      = config.barSpacing;
+    layout["BarSections"_L1]     = config.barSections;
+    layout["SectionSpacing"_L1]  = config.sectionSpacing;
+    layout["ClearWhenPaused"_L1] = config.clearWhenPaused;
 
     QJsonObject background;
     config.background.saveLayout(background);
@@ -1362,22 +1383,19 @@ void VuMeterWidget::saveConfigToLayout(const ConfigData& config, QJsonObject& la
             }
         };
 
-        saveColour(u"BackgroundColour"_s, Colours::Type::Background);
+        layout["BackgroundColour"_L1]
+            = colours.background ? QJsonValue{brushSourceToJson(*colours.background)} : QJsonValue{};
         saveColour(u"PeakColour"_s, Colours::Type::Peak);
         saveColour(u"LegendColour"_s, Colours::Type::Legend);
         saveColour(u"GridlinesColour"_s, Colours::Type::Gridlines);
 
-        const std::vector<QColor>& customGradient = colours.customGradient();
-        if(customGradient.empty()) {
-            layout.remove("BarGradientColours"_L1);
+        if(const auto& customGradient = colours.customGradient()) {
+            layout["BarGradient"_L1] = brushSourceToJson(*customGradient);
         }
         else {
-            QJsonArray gradientColours;
-            for(const QColor& colour : customGradient) {
-                gradientColours.append(colour.name(QColor::HexArgb));
-            }
-            layout["BarGradientColours"_L1] = gradientColours;
+            layout.remove("BarGradient"_L1);
         }
+        layout.remove("BarGradientColours"_L1);
 
         layout.remove("Gradient1Colour"_L1);
         layout.remove("Gradient2Colour"_L1);
@@ -1386,6 +1404,7 @@ void VuMeterWidget::saveConfigToLayout(const ConfigData& config, QJsonObject& la
         layout.remove("BackgroundColour"_L1);
         layout.remove("PeakColour"_L1);
         layout.remove("LegendColour"_L1);
+        layout.remove("BarGradient"_L1);
         layout.remove("BarGradientColours"_L1);
         layout.remove("Gradient1Colour"_L1);
         layout.remove("Gradient2Colour"_L1);
@@ -1414,7 +1433,8 @@ void VuMeterWidget::timerEvent(QTimerEvent* event)
 void VuMeterWidget::paintEvent(QPaintEvent* event)
 {
     QPainter painter{this};
-    painter.fillRect(rect(), p->m_colours.colour(Colours::Type::Background, palette()));
+    painter.fillRect(rect(),
+                     resolveBrush(p->m_colours.backgroundBrush(), palette(), palette().currentColorGroup(), rect()));
     m_background->draw(painter);
     p->ensureStaticLayer();
 

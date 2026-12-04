@@ -24,7 +24,6 @@
 #include <core/engine/enginecontroller.h>
 #include <core/engine/visualisationservice.h>
 #include <core/player/playercontroller.h>
-#include <core/player/playerdefs.h>
 #include <gui/configdialog.h>
 #include <gui/coverprovider.h>
 #include <gui/framerate.h>
@@ -45,13 +44,14 @@
 
 using namespace Qt::StringLiterals;
 
-constexpr auto CurveDurationKey = u"Oscilloscope/CurveDurationMs";
-constexpr auto ZoomKey          = u"Oscilloscope/ZoomPercent";
-constexpr auto UpdateFpsKey     = u"Oscilloscope/UpdateFps";
-constexpr auto DownmixModeKey   = u"Oscilloscope/DownmixMode";
-constexpr auto ShowZeroLineKey  = u"Oscilloscope/ShowZeroLine";
-constexpr auto ColoursKey       = u"Oscilloscope/Colours";
-constexpr auto BackgroundKey    = u"Oscilloscope/Background";
+constexpr auto CurveDurationKey   = u"Oscilloscope/CurveDurationMs";
+constexpr auto ZoomKey            = u"Oscilloscope/ZoomPercent";
+constexpr auto UpdateFpsKey       = u"Oscilloscope/UpdateFps";
+constexpr auto DownmixModeKey     = u"Oscilloscope/DownmixMode";
+constexpr auto ShowZeroLineKey    = u"Oscilloscope/ShowZeroLine";
+constexpr auto ClearWhenPausedKey = u"Oscilloscope/ClearWhenPaused";
+constexpr auto ColoursKey         = u"Oscilloscope/Colours";
+constexpr auto BackgroundKey      = u"Oscilloscope/Background";
 
 constexpr auto StereoLaneGapPx  = 4.0F;
 constexpr auto MinLanePaddingPx = 2.0F;
@@ -81,10 +81,10 @@ OscilloscopeWidget::OscilloscopeWidget(EngineController* engine, PlayerControlle
 {
     m_session->requestBacklog(static_cast<uint64_t>(MaxCurveDurationMs));
 
-    handlePlayStateChanged(playerController->playState());
+    handleEngineStateChanged(engine->engineState());
 
-    QObject::connect(playerController, &PlayerController::playStateChanged, this,
-                     &OscilloscopeWidget::handlePlayStateChanged);
+    QObject::connect(engine, &EngineController::engineStateChanged, this,
+                     &OscilloscopeWidget::handleEngineStateChanged);
     QObject::connect(playerController, &PlayerController::positionMoved, this, &OscilloscopeWidget::resetPresentation);
 
     QObject::connect(m_backgroundSource, &BackgroundImageSource::pixmapChanged, m_background,
@@ -221,8 +221,9 @@ OscilloscopeWidget::ConfigData OscilloscopeWidget::defaultConfig() const
     config.updateFps       = m_settings->fileValue(UpdateFpsKey, config.updateFps).toInt();
     config.downmixMode
         = static_cast<DownmixMode>(m_settings->fileValue(DownmixModeKey, static_cast<int>(config.downmixMode)).toInt());
-    config.showZeroLine = m_settings->fileValue(ShowZeroLineKey, config.showZeroLine).toBool();
-    config.colours      = m_settings->fileValue(ColoursKey, config.colours);
+    config.showZeroLine    = m_settings->fileValue(ShowZeroLineKey, config.showZeroLine).toBool();
+    config.clearWhenPaused = m_settings->fileValue(ClearWhenPausedKey, config.clearWhenPaused).toBool();
+    config.colours         = m_settings->fileValue(ColoursKey, config.colours);
     config.background.loadLayout(QJsonObject::fromVariantMap(m_settings->fileValue(BackgroundKey).toMap()));
 
     return config;
@@ -252,6 +253,7 @@ void OscilloscopeWidget::saveDefaults(const ConfigData& config) const
     m_settings->fileSet(UpdateFpsKey, validated.updateFps);
     m_settings->fileSet(DownmixModeKey, static_cast<int>(validated.downmixMode));
     m_settings->fileSet(ShowZeroLineKey, validated.showZeroLine);
+    m_settings->fileSet(ClearWhenPausedKey, validated.clearWhenPaused);
     m_settings->fileSet(ColoursKey, validated.colours);
 
     QJsonObject background;
@@ -266,6 +268,7 @@ void OscilloscopeWidget::clearSavedDefaults() const
     m_settings->fileRemove(UpdateFpsKey);
     m_settings->fileRemove(DownmixModeKey);
     m_settings->fileRemove(ShowZeroLineKey);
+    m_settings->fileRemove(ClearWhenPausedKey);
     m_settings->fileRemove(ColoursKey);
     m_settings->fileRemove(BackgroundKey);
 }
@@ -288,6 +291,9 @@ void OscilloscopeWidget::applyConfig(const ConfigData& config)
     m_background->setConfig(m_config.background);
     m_backgroundSource->setConfig(m_config.background);
     updateSessionConfig();
+    if(m_paused && m_config.clearWhenPaused) {
+        clearWindow();
+    }
     update();
 
     Q_EMIT configChanged();
@@ -302,31 +308,33 @@ OscilloscopeWidget::ConfigData OscilloscopeWidget::configFromLayout(const QJsonO
     config.updateFps       = layout.value("UpdateFps"_L1).toInt(config.updateFps);
     config.downmixMode
         = static_cast<DownmixMode>(layout.value("DownmixMode"_L1).toInt(static_cast<int>(config.downmixMode)));
-    config.showZeroLine = layout.value("ShowZeroLine"_L1).toBool(config.showZeroLine);
+    config.showZeroLine    = layout.value("ShowZeroLine"_L1).toBool(config.showZeroLine);
+    config.clearWhenPaused = layout.value("ClearWhenPaused"_L1).toBool(config.clearWhenPaused);
     config.background.loadLayout(layout.value("Background"_L1).toObject());
 
     if(layout.contains("UseCustomColours"_L1)) {
         if(layout.value("UseCustomColours"_L1).toBool()) {
             Colours colours;
 
-            const auto setColour = [&layout, &colours](const QString& key, Colours::Type type) {
-                if(!layout.contains(key)) {
-                    return;
+            const auto readBrush = [&layout](const QString& key, std::optional<BrushSource>& target) {
+                const auto value = layout.value(key);
+                if(value.isString()) {
+                    if(const QColor colour{value.toString()}; colour.isValid()) {
+                        target = colour;
+                    }
                 }
-
-                const QColor colour{layout.value(key).toString()};
-                if(colour.isValid()) {
-                    colours.setColour(type, colour);
+                else if(value.isObject()) {
+                    if(const auto brush = readBrushSource(value, key)) {
+                        target = *brush;
+                    }
                 }
             };
 
-            setColour(u"BackgroundColour"_s, Colours::Type::Background);
-            setColour(u"WaveformColour"_s, Colours::Type::Waveform);
-            setColour(u"ZeroLineColour"_s, Colours::Type::ZeroLine);
+            readBrush(u"BackgroundColour"_s, colours.background);
+            readBrush(u"WaveformColour"_s, colours.waveform);
+            colours.zeroLine = QColor{layout.value("ZeroLineColour"_L1).toString()};
 
-            if(!colours.isEmpty()) {
-                config.colours = QVariant::fromValue(colours);
-            }
+            config.colours = colours.isEmpty() ? QVariant{} : QVariant::fromValue(colours);
         }
         else {
             config.colours = QVariant{};
@@ -343,6 +351,7 @@ void OscilloscopeWidget::saveConfigToLayout(const ConfigData& config, QJsonObjec
     layout["UpdateFps"_L1]       = config.updateFps;
     layout["DownmixMode"_L1]     = static_cast<int>(config.downmixMode);
     layout["ShowZeroLine"_L1]    = config.showZeroLine;
+    layout["ClearWhenPaused"_L1] = config.clearWhenPaused;
 
     QJsonObject background;
     config.background.saveLayout(background);
@@ -353,19 +362,23 @@ void OscilloscopeWidget::saveConfigToLayout(const ConfigData& config, QJsonObjec
     layout["UseCustomColours"_L1] = customColours;
 
     const Colours colours = customColours ? config.colours.value<Colours>() : Colours{};
-    const auto saveColour = [&layout, &colours](const QString& key, Colours::Type type) {
-        const QColor colour = colours.customColour(type);
-        if(colour.isValid()) {
-            layout[key] = colour.name(QColor::HexArgb);
+    const auto saveBrush  = [&layout](const QString& key, const std::optional<BrushSource>& brush) {
+        if(brush) {
+            layout[key] = brushSourceToJson(*brush);
         }
         else {
             layout.remove(key);
         }
     };
 
-    saveColour(u"BackgroundColour"_s, Colours::Type::Background);
-    saveColour(u"WaveformColour"_s, Colours::Type::Waveform);
-    saveColour(u"ZeroLineColour"_s, Colours::Type::ZeroLine);
+    saveBrush(u"BackgroundColour"_s, colours.background);
+    saveBrush(u"WaveformColour"_s, colours.waveform);
+    if(colours.zeroLine.isValid()) {
+        layout["ZeroLineColour"_L1] = colours.zeroLine.name(QColor::HexArgb);
+    }
+    else {
+        layout.remove("ZeroLineColour"_L1);
+    }
 }
 
 QSize OscilloscopeWidget::minimumSizeHint() const
@@ -435,12 +448,12 @@ void OscilloscopeWidget::updateOrientation()
     setOrientation(automaticOrientation());
 }
 
-void OscilloscopeWidget::handlePlayStateChanged(Player::PlayState state)
+void OscilloscopeWidget::handleEngineStateChanged(Engine::PlaybackState state)
 {
-    m_paused = state == Player::PlayState::Paused;
-    m_active = state != Player::PlayState::Stopped;
+    m_paused = state == Engine::PlaybackState::Paused;
+    m_active = state == Engine::PlaybackState::Playing || m_paused;
 
-    if(state == Player::PlayState::Stopped) {
+    if(!m_active || (m_paused && m_config.clearWhenPaused)) {
         clearWindow();
         return;
     }
@@ -564,14 +577,13 @@ void OscilloscopeWidget::tick()
 void OscilloscopeWidget::paint(QPainter& painter, const QRect& rect, const QPalette& palette) const
 {
     const Colours customColours{colours()};
-    const QColor background = customColours.colour(Colours::Type::Background, palette);
-    const QColor waveform   = customColours.colour(Colours::Type::Waveform, palette);
-    const QColor zeroLine   = customColours.colour(Colours::Type::ZeroLine, palette);
+    const auto background
+        = resolveBrush(customColours.backgroundBrush(), palette, palette.currentColorGroup(), rect, m_orientation);
+    const auto& waveform  = customColours.waveformBrush();
+    const QColor zeroLine = customColours.zeroLineColour(palette);
 
     painter.fillRect(rect, Qt::transparent);
-    if(background.alpha() > 0) {
-        painter.fillRect(rect, background);
-    }
+    painter.fillRect(rect, background);
 
     m_background->draw(painter);
 
@@ -617,7 +629,12 @@ void OscilloscopeWidget::paint(QPainter& painter, const QRect& rect, const QPale
         const int channels      = m_window.format.channelCount();
         const int frames        = m_window.frameCount;
 
-        QPen waveformPen{waveform};
+        const QRectF waveformBounds = horizontal ? QRectF{static_cast<qreal>(rect.left()), centerY - amplitude,
+                                                          static_cast<qreal>(rect.width()), amplitude * 2.0F}
+                                                 : QRectF{centerX - amplitude, static_cast<qreal>(rect.top()),
+                                                          amplitude * 2.0F, static_cast<qreal>(rect.height())};
+        QPen waveformPen{resolveBrush(waveform, palette, palette.currentColorGroup(), waveformBounds, m_orientation),
+                         1.0};
         waveformPen.setCosmetic(true);
         waveformPen.setCapStyle(Qt::RoundCap);
         painter.setPen(waveformPen);

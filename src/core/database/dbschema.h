@@ -42,6 +42,8 @@ public:
     };
 
     explicit DbSchema(const DbConnectionProvider& dbProvider);
+    //! A schema whose versions are stored under keys starting with @p keyPrefix, so it can be upgraded separately.
+    DbSchema(const DbConnectionProvider& dbProvider, QString keyPrefix);
 
     [[nodiscard]] int currentVersion() const;
     [[nodiscard]] int lastVersion() const;
@@ -59,11 +61,13 @@ private:
         QString sql;
     };
 
+    [[nodiscard]] QString key(const char* name) const;
     bool readSchema(const QString& schemaFilename);
     Revision readRevision();
     UpgradeResult applyRevision(int currentRevision, int revisionToApply);
     bool setForeignKeys(bool enabled);
 
+    QString m_keyPrefix;
     SettingsDatabase m_settingsDb;
     QXmlStreamReader m_xmlReader;
     std::map<int, Revision> m_revisions;

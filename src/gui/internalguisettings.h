@@ -179,6 +179,7 @@ constexpr auto LastFilePath          = "Interface/LastFilePath";
 constexpr auto LastPlaylistPath      = "Playlist/LastPlaylistPath";
 constexpr auto ConfirmMetadataWipe   = "MetadataLookup/ConfirmWipeWritableTags";
 constexpr auto ShowLayoutEditingHint = "Interface/ShowLayoutEditingHint";
+constexpr auto SelectionRubberBand   = "Interface/SelectionRubberBand";
 
 constexpr auto DefaultCoverFlowCacheSize = 32;
 
@@ -257,6 +258,7 @@ enum GuiInternalSettings : uint32_t
     PlaylistInlineEditDelayMs                = 57 | Type::Int,
     GlobalBackground                         = 58 | Type::Variant,
     CoverFlowCacheSize                       = 59 | Type::Int,
+    ArtworkColours                           = 60 | Type::Int,
 };
 Q_ENUM_NS(GuiInternalSettings)
 } // namespace Settings::Gui::Internal

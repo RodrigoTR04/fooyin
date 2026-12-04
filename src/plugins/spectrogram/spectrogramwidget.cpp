@@ -31,6 +31,7 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QMenu>
 #include <QVBoxLayout>
@@ -61,44 +62,65 @@ constexpr auto FftSizeKey               = u"Spectrogram/FftSize";
 constexpr auto MinDbKey                 = u"Spectrogram/MinDb";
 constexpr auto MaxDbKey                 = u"Spectrogram/MaxDb";
 constexpr auto WindowFunctionKey        = u"Spectrogram/WindowFunction";
+constexpr auto GradientKey              = u"Spectrogram/Gradient";
 constexpr auto ColoursKey               = u"Spectrogram/Colours";
 
 namespace Fooyin::Spectrogram {
 namespace {
-std::vector<QColor> defaultColours()
+BrushSource defaultGradient()
 {
-    return {{0, 0, 0}, {0, 32, 100}, {0, 148, 160}, {128, 255, 120}, {255, 255, 0}, {255, 128, 0}, {255, 0, 0}};
+    return LinearGradientSource{.direction = LinearGradientSource::Direction::AlongControl,
+                                .stops     = {{.position = 0.0, .colour = QColor{0, 0, 0}},
+                                              {.position = 1.0 / 6.0, .colour = QColor{0, 32, 100}},
+                                              {.position = 2.0 / 6.0, .colour = QColor{0, 148, 160}},
+                                              {.position = 0.5, .colour = QColor{128, 255, 120}},
+                                              {.position = 4.0 / 6.0, .colour = QColor{255, 255, 0}},
+                                              {.position = 5.0 / 6.0, .colour = QColor{255, 128, 0}},
+                                              {.position = 1.0, .colour = QColor{255, 0, 0}}}};
 }
 
-std::vector<QColor> normaliseColours(const std::vector<QColor>& colours)
+std::optional<BrushSource> readOverlayBrush(const QJsonValue& value, const std::optional<BrushSource>& fallback = {})
 {
-    std::vector<QColor> result;
-    std::ranges::copy_if(colours, std::back_inserter(result), [](const QColor& colour) { return colour.isValid(); });
-    return result.empty() ? defaultColours() : result;
-}
-
-QStringList serialiseColours(const std::vector<QColor>& colours)
-{
-    QStringList result;
-    for(const QColor& colour : normaliseColours(colours)) {
-        result.push_back(colour.name(QColor::HexArgb));
+    if(value.isUndefined()) {
+        return fallback;
     }
-    return result;
+    if(value.isString()) {
+        const QColor colour{value.toString()};
+        return colour.isValid() ? std::optional<BrushSource>{colour} : std::nullopt;
+    }
+    if(const auto brush = readBrushSource(value, QString{})) {
+        return *brush;
+    }
+    return {};
 }
 
-std::vector<QColor> deserialiseColours(const QStringList& values, const std::vector<QColor>& fallback)
+BrushSource normaliseGradient(const BrushSource& gradient)
 {
-    std::vector<QColor> colours;
-    colours.reserve(static_cast<size_t>(values.size()));
+    return readBrushSource(brushSourceToJson(gradient), QString{}).value_or(defaultGradient());
+}
 
-    for(const QString& value : values) {
+BrushSource legacyGradient(const QStringList& values, const BrushSource& fallback)
+{
+    LinearGradientSource gradient;
+    gradient.stops.clear();
+
+    for(const auto& value : values) {
         const QColor colour{value};
         if(colour.isValid()) {
-            colours.push_back(colour);
+            gradient.stops.emplace_back(0.0, colour);
         }
     }
+    if(gradient.stops.empty()) {
+        return fallback;
+    }
+    if(gradient.stops.size() == 1) {
+        return std::get<QColor>(gradient.stops.front().colour);
+    }
+    for(size_t index{0}; index < gradient.stops.size(); ++index) {
+        gradient.stops[index].position = static_cast<qreal>(index) / static_cast<qreal>(gradient.stops.size() - 1);
+    }
 
-    return colours.empty() ? fallback : colours;
+    return gradient;
 }
 
 int normaliseFftSize(int fftSize)
@@ -184,7 +206,7 @@ void SpectrogramWidget::loadLayoutData(const QJsonObject& layout)
 SpectrogramConfig SpectrogramWidget::factoryConfig() const
 {
     SpectrogramConfig config{};
-    config.colours          = defaultColours();
+    config.gradient         = defaultGradient();
     config.presentationMode = normalisePresentationMode(config.presentationMode);
     return config;
 }
@@ -195,29 +217,39 @@ SpectrogramConfig SpectrogramWidget::defaultConfig() const
 
     config.channelMode
         = static_cast<ChannelMode>(m_settings->fileValue(ChannelModeKey, static_cast<int>(config.channelMode)).toInt());
-    config.presentationMode      = normalisePresentationMode(static_cast<PresentationMode>(
+    config.presentationMode    = normalisePresentationMode(static_cast<PresentationMode>(
         m_settings->fileValue(PresentationModeKey, static_cast<int>(config.presentationMode)).toInt()));
-    config.trackPreference       = m_settings->fileValue(TrackPreferenceKey, config.trackPreference).toInt();
-    config.logFrequency          = m_settings->fileValue(LogFrequencyKey, config.logFrequency).toBool();
-    config.clearOnTrackChange    = m_settings->fileValue(ClearOnTrackChangeKey, config.clearOnTrackChange).toBool();
-    config.showTopLabels         = m_settings->fileValue(ShowTopLabelsKey, config.showTopLabels).toBool();
-    config.showBottomLabels      = m_settings->fileValue(ShowBottomLabelsKey, config.showBottomLabels).toBool();
-    config.showLeftLabels        = m_settings->fileValue(ShowLeftLabelsKey, config.showLeftLabels).toBool();
-    config.showRightLabels       = m_settings->fileValue(ShowRightLabelsKey, config.showRightLabels).toBool();
-    config.showCursor            = m_settings->fileValue(ShowCursorKey, config.showCursor).toBool();
-    config.cursorWidth           = m_settings->fileValue(CursorWidthKey, config.cursorWidth).toInt();
-    config.cursorColour          = QColor{m_settings->fileValue(CursorColourKey).toString()};
-    config.seekingCursorColour   = QColor{m_settings->fileValue(SeekingCursorColourKey).toString()};
-    config.playedOverlayColour   = QColor{m_settings->fileValue(PlayedOverlayColourKey).toString()};
-    config.unplayedOverlayColour = QColor{m_settings->fileValue(UnplayedOverlayColourKey).toString()};
-    config.channelSpacing        = m_settings->fileValue(ChannelSpacingKey, config.channelSpacing).toInt();
-    config.fftSize               = m_settings->fileValue(FftSizeKey, config.fftSize).toInt();
-    config.timeColumns           = m_settings->fileValue(TimeColumnsKey, config.timeColumns).toInt();
-    config.minDb                 = m_settings->fileValue(MinDbKey, config.minDb).toInt();
-    config.maxDb                 = m_settings->fileValue(MaxDbKey, config.maxDb).toInt();
-    config.windowFunction        = m_settings->fileValue(WindowFunctionKey, config.windowFunction).toInt();
-    config.colours               = deserialiseColours(
-        m_settings->fileValue(ColoursKey, serialiseColours(config.colours)).toStringList(), config.colours);
+    config.trackPreference     = m_settings->fileValue(TrackPreferenceKey, config.trackPreference).toInt();
+    config.logFrequency        = m_settings->fileValue(LogFrequencyKey, config.logFrequency).toBool();
+    config.clearOnTrackChange  = m_settings->fileValue(ClearOnTrackChangeKey, config.clearOnTrackChange).toBool();
+    config.showTopLabels       = m_settings->fileValue(ShowTopLabelsKey, config.showTopLabels).toBool();
+    config.showBottomLabels    = m_settings->fileValue(ShowBottomLabelsKey, config.showBottomLabels).toBool();
+    config.showLeftLabels      = m_settings->fileValue(ShowLeftLabelsKey, config.showLeftLabels).toBool();
+    config.showRightLabels     = m_settings->fileValue(ShowRightLabelsKey, config.showRightLabels).toBool();
+    config.showCursor          = m_settings->fileValue(ShowCursorKey, config.showCursor).toBool();
+    config.cursorWidth         = m_settings->fileValue(CursorWidthKey, config.cursorWidth).toInt();
+    config.cursorColour        = QColor{m_settings->fileValue(CursorColourKey).toString()};
+    config.seekingCursorColour = QColor{m_settings->fileValue(SeekingCursorColourKey).toString()};
+    config.playedOverlayBrush
+        = readOverlayBrush(QJsonValue::fromVariant(m_settings->fileValue(PlayedOverlayColourKey)));
+    config.unplayedOverlayBrush
+        = readOverlayBrush(QJsonValue::fromVariant(m_settings->fileValue(UnplayedOverlayColourKey)));
+    config.channelSpacing = m_settings->fileValue(ChannelSpacingKey, config.channelSpacing).toInt();
+    config.fftSize        = m_settings->fileValue(FftSizeKey, config.fftSize).toInt();
+    config.timeColumns    = m_settings->fileValue(TimeColumnsKey, config.timeColumns).toInt();
+    config.minDb          = m_settings->fileValue(MinDbKey, config.minDb).toInt();
+    config.maxDb          = m_settings->fileValue(MaxDbKey, config.maxDb).toInt();
+    config.windowFunction = m_settings->fileValue(WindowFunctionKey, config.windowFunction).toInt();
+
+    if(const auto savedGradient = m_settings->fileValue(GradientKey); savedGradient.isValid()) {
+        if(const auto parsed
+           = readBrushSource(QJsonDocument::fromJson(savedGradient.toByteArray()).object(), QString{})) {
+            config.gradient = *parsed;
+        }
+    }
+    else {
+        config.gradient = legacyGradient(m_settings->fileValue(ColoursKey).toStringList(), config.gradient);
+    }
 
     return config;
 }
@@ -248,7 +280,7 @@ void SpectrogramWidget::saveDefaults(const SpectrogramConfig& config) const
     }
 
     validated.windowFunction = normaliseWindowFunction(validated.windowFunction);
-    validated.colours        = normaliseColours(validated.colours);
+    validated.gradient       = normaliseGradient(validated.gradient);
 
     m_settings->fileSet(TrackPreferenceKey, validated.trackPreference);
     m_settings->fileSet(ChannelModeKey, static_cast<int>(validated.channelMode));
@@ -266,19 +298,23 @@ void SpectrogramWidget::saveDefaults(const SpectrogramConfig& config) const
     m_settings->fileSet(SeekingCursorColourKey, validated.seekingCursorColour.isValid()
                                                     ? validated.seekingCursorColour.name(QColor::HexArgb)
                                                     : QString{});
-    m_settings->fileSet(PlayedOverlayColourKey, validated.playedOverlayColour.isValid()
-                                                    ? validated.playedOverlayColour.name(QColor::HexArgb)
-                                                    : QString{});
-    m_settings->fileSet(UnplayedOverlayColourKey, validated.unplayedOverlayColour.isValid()
-                                                      ? validated.unplayedOverlayColour.name(QColor::HexArgb)
-                                                      : QString{});
+    m_settings->fileSet(PlayedOverlayColourKey,
+                        validated.playedOverlayBrush
+                            ? QVariant{brushSourceToJson(*validated.playedOverlayBrush).toVariantMap()}
+                            : QVariant{});
+    m_settings->fileSet(UnplayedOverlayColourKey,
+                        validated.unplayedOverlayBrush
+                            ? QVariant{brushSourceToJson(*validated.unplayedOverlayBrush).toVariantMap()}
+                            : QVariant{});
     m_settings->fileSet(ChannelSpacingKey, validated.channelSpacing);
     m_settings->fileSet(FftSizeKey, validated.fftSize);
     m_settings->fileSet(TimeColumnsKey, validated.timeColumns);
     m_settings->fileSet(MinDbKey, validated.minDb);
     m_settings->fileSet(MaxDbKey, validated.maxDb);
     m_settings->fileSet(WindowFunctionKey, validated.windowFunction);
-    m_settings->fileSet(ColoursKey, serialiseColours(validated.colours));
+    m_settings->fileSet(GradientKey,
+                        QJsonDocument{brushSourceToJson(validated.gradient)}.toJson(QJsonDocument::Compact));
+    m_settings->fileRemove(ColoursKey);
 }
 
 void SpectrogramWidget::clearSavedDefaults() const
@@ -305,6 +341,7 @@ void SpectrogramWidget::clearSavedDefaults() const
     m_settings->fileRemove(MaxDbKey);
     m_settings->fileRemove(WindowFunctionKey);
     m_settings->fileRemove(ColoursKey);
+    m_settings->fileRemove(GradientKey);
 }
 
 void SpectrogramWidget::applyConfig(const SpectrogramConfig& config)
@@ -328,7 +365,7 @@ void SpectrogramWidget::applyConfig(const SpectrogramConfig& config)
     }
 
     validated.windowFunction = normaliseWindowFunction(validated.windowFunction);
-    validated.colours        = normaliseColours(validated.colours);
+    validated.gradient       = normaliseGradient(validated.gradient);
 
     const bool fullTrack    = validated.presentationMode == PresentationMode::FullTrack;
     const bool wasFullTrack = m_config.presentationMode == PresentationMode::FullTrack;
@@ -378,12 +415,9 @@ SpectrogramConfig SpectrogramWidget::configFromLayout(const QJsonObject& layout)
     if(layout.contains("SeekingCursorColour"_L1)) {
         config.seekingCursorColour = QColor{layout.value("SeekingCursorColour"_L1).toString()};
     }
-    if(layout.contains("PlayedOverlayColour"_L1)) {
-        config.playedOverlayColour = QColor{layout.value("PlayedOverlayColour"_L1).toString()};
-    }
-    if(layout.contains("UnplayedOverlayColour"_L1)) {
-        config.unplayedOverlayColour = QColor{layout.value("UnplayedOverlayColour"_L1).toString()};
-    }
+    config.playedOverlayBrush = readOverlayBrush(layout.value("PlayedOverlayColour"_L1), config.playedOverlayBrush);
+    config.unplayedOverlayBrush
+        = readOverlayBrush(layout.value("UnplayedOverlayColour"_L1), config.unplayedOverlayBrush);
 
     config.channelSpacing = layout.value("ChannelSpacing"_L1).toInt(config.channelSpacing);
     config.fftSize        = layout.value("FftSize"_L1).toInt(config.fftSize);
@@ -392,7 +426,12 @@ SpectrogramConfig SpectrogramWidget::configFromLayout(const QJsonObject& layout)
     config.maxDb          = layout.value("MaxDb"_L1).toInt(config.maxDb);
     config.windowFunction = layout.value("WindowFunction"_L1).toInt(config.windowFunction);
 
-    if(layout.contains("Colours"_L1) && layout.value("Colours"_L1).isArray()) {
+    if(layout.contains("Gradient"_L1)) {
+        if(const auto gradient = readBrushSource(layout.value("Gradient"_L1), QString{})) {
+            config.gradient = *gradient;
+        }
+    }
+    else if(layout.contains("Colours"_L1) && layout.value("Colours"_L1).isArray()) {
         QStringList values;
         const auto colours = layout.value("Colours"_L1).toArray();
         for(const auto& value : colours) {
@@ -400,7 +439,7 @@ SpectrogramConfig SpectrogramWidget::configFromLayout(const QJsonObject& layout)
                 values.push_back(value.toString());
             }
         }
-        config.colours = deserialiseColours(values, config.colours);
+        config.gradient = legacyGradient(values, config.gradient);
     }
 
     return config;
@@ -423,9 +462,9 @@ void SpectrogramWidget::saveConfigToLayout(const SpectrogramConfig& config, QJso
     layout["SeekingCursorColour"_L1]
         = config.seekingCursorColour.isValid() ? config.seekingCursorColour.name(QColor::HexArgb) : QString{};
     layout["PlayedOverlayColour"_L1]
-        = config.playedOverlayColour.isValid() ? config.playedOverlayColour.name(QColor::HexArgb) : QString{};
+        = config.playedOverlayBrush ? QJsonValue{brushSourceToJson(*config.playedOverlayBrush)} : QJsonValue{};
     layout["UnplayedOverlayColour"_L1]
-        = config.unplayedOverlayColour.isValid() ? config.unplayedOverlayColour.name(QColor::HexArgb) : QString{};
+        = config.unplayedOverlayBrush ? QJsonValue{brushSourceToJson(*config.unplayedOverlayBrush)} : QJsonValue{};
     layout["ChannelSpacing"_L1] = config.channelSpacing;
     layout["FftSize"_L1]        = config.fftSize;
     layout["TimeColumns"_L1]    = config.timeColumns;
@@ -433,12 +472,8 @@ void SpectrogramWidget::saveConfigToLayout(const SpectrogramConfig& config, QJso
     layout["MaxDb"_L1]          = config.maxDb;
     layout["WindowFunction"_L1] = config.windowFunction;
 
-    QJsonArray colours;
-    const auto configColours = serialiseColours(config.colours);
-    for(const QString& colour : configColours) {
-        colours.push_back(colour);
-    }
-    layout["Colours"_L1] = colours;
+    layout["Gradient"_L1] = brushSourceToJson(config.gradient);
+    layout.remove("Colours"_L1);
 }
 
 QSize SpectrogramWidget::minimumSizeHint() const

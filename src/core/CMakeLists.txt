@@ -36,6 +36,7 @@ set(SOURCES
     ${CMAKE_SOURCE_DIR}/include/core/library/libraryutils.h
     ${CMAKE_SOURCE_DIR}/include/core/library/musiclibrary.h
     ${CMAKE_SOURCE_DIR}/include/core/library/pendingtrackcoverprovider.h
+    ${CMAKE_SOURCE_DIR}/include/core/library/playbackstatistics.h
     ${CMAKE_SOURCE_DIR}/include/core/library/tracksort.h
     ${CMAKE_SOURCE_DIR}/include/core/network/networkaccessmanager.h
     ${CMAKE_SOURCE_DIR}/include/core/network/networkutils.h
@@ -85,6 +86,8 @@ set(SOURCES
     database/databasehelpers.h
     database/dbschema.cpp
     database/dbschema.h
+    database/forkschema.cpp
+    database/forkschema.h
     database/generaldatabase.cpp
     database/generaldatabase.h
     database/librarydatabase.cpp
@@ -93,6 +96,8 @@ set(SOURCES
     database/playbackhistorydatabase.h
     database/playbackqueuedatabase.cpp
     database/playbackqueuedatabase.h
+    database/playbackstatisticsdatabase.cpp
+    database/playbackstatisticsdatabase.h
     database/playhistorydatabase.cpp
     database/playhistorydatabase.h
     database/playlistdatabase.cpp
@@ -130,6 +135,7 @@ set(SOURCES
     engine/control/trackloadplanner.h
     engine/conversion/conversionpathresolver.cpp
     engine/conversion/conversionrunner.cpp
+    engine/conversion/cueprovider.h
     engine/conversion/outputtransaction.cpp
     engine/conversion/outputtransaction.h
     engine/decode/decodercontext.cpp
@@ -247,6 +253,8 @@ set(SOURCES
     internalcoresettings.h
     library/librarycuetrackreloader.cpp
     library/librarycuetrackreloader.h
+    library/libraryexclusions.cpp
+    library/libraryexclusions.h
     library/libraryfileenumerator.cpp
     library/libraryfileenumerator.h
     library/libraryfilter.cpp
@@ -278,6 +286,8 @@ set(SOURCES
     library/musiclibrary.cpp
     library/sortingregistry.cpp
     library/sortingregistry.h
+    library/statisticsutils.cpp
+    library/statisticsutils.h
     library/trackdatabasemanager.cpp
     library/trackdatabasemanager.h
     library/tracksort.cpp
@@ -320,6 +330,12 @@ set(SOURCES
     playhistory/playhistorystats.cpp
     playhistory/zipreader.cpp
     playhistory/zipreader.h
+    playlist/cuedocument.cpp
+    playlist/cuedocument.h
+    playlist/cuemetadata.cpp
+    playlist/cuemetadata.h
+    playlist/cuewriter.cpp
+    playlist/cuewriter.h
     playlist/parsers/cueparser.cpp
     playlist/parsers/cueparser.h
     playlist/parsers/m3uparser.cpp

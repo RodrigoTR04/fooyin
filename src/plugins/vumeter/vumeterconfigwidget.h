@@ -31,7 +31,7 @@ class QSpinBox;
 namespace Fooyin {
 class BackgroundConfigWidget;
 class ColourButton;
-class GradientEditor;
+class BrushSourceButton;
 
 namespace VuMeter {
 class VuMeterConfigDialog : public WidgetConfigDialog<VuMeterWidget, VuMeterWidget::ConfigData>
@@ -52,6 +52,7 @@ private:
     QSpinBox* m_falloff;
     QSpinBox* m_peakFalloff;
     QComboBox* m_updateFps;
+    QCheckBox* m_clearWhenPaused;
     QCheckBox* m_showTopLabels;
     QCheckBox* m_showBottomLabels;
     QCheckBox* m_showLeftLabels;
@@ -67,11 +68,11 @@ private:
 
     QGroupBox* m_colourGroup;
     QCheckBox* m_barGradientEnabled;
-    ColourButton* m_bgColour;
+    BrushSourceButton* m_bgColour;
     ColourButton* m_peakColour;
     ColourButton* m_legendColour;
     ColourButton* m_gridlinesColour;
-    GradientEditor* m_barGradient;
+    BrushSourceButton* m_barGradient;
     BackgroundConfigWidget* m_background;
 };
 } // namespace VuMeter

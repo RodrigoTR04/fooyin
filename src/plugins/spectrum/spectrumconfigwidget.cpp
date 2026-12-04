@@ -26,9 +26,9 @@
 #include <gui/framerate.h>
 #include <gui/guiutils.h>
 #include <gui/widgets/backgroundconfigwidget.h>
+#include <gui/widgets/brushsourcebutton.h>
 #include <gui/widgets/colourbutton.h>
 #include <gui/widgets/fontbutton.h>
-#include <gui/widgets/gradienteditor.h>
 
 #include <QAbstractSpinBox>
 #include <QCheckBox>
@@ -179,12 +179,13 @@ SpectrumConfigDialog::SpectrumConfigDialog(SpectrumWidget* spectrum, QWidget* pa
     , m_showTooltip{new QCheckBox(tr("Tooltip"), this)}
     , m_fillSpectrum{new QCheckBox(tr("Fill spectrum"), this)}
     , m_interpolate{new QCheckBox(tr("Interpolate"), this)}
+    , m_clearWhenPaused{new QCheckBox(tr("Clear when paused"), this)}
     , m_axisFont{new FontButton(tr("Axis font") + ":"_L1, true, this)}
     , m_colourGroup{new QGroupBox(tr("Colours"), this)}
     , m_barGradientEnabled{new QCheckBox(tr("Bar gradient") + ":"_L1, this)}
     , m_textColour{new ColourButton(tr("Text colour") + ":"_L1, true, this)}
-    , m_backgroundColour{new ColourButton(tr("Background colour") + ":"_L1, true, this)}
-    , m_barGradient{new GradientEditor(this)}
+    , m_backgroundColour{new BrushSourceButton(tr("Background colour") + u":"_s, true, this, true)}
+    , m_barGradient{new BrushSourceButton(this, true)}
     , m_peaksColour{new ColourButton(tr("Peaks colour") + ":"_L1, true, this)}
     , m_horizontalGridColour{new ColourButton(tr("Horizontal gridlines") + ":"_L1, true, this)}
     , m_verticalGridColour{new ColourButton(tr("Vertical gridlines") + ":"_L1, true, this)}
@@ -192,6 +193,7 @@ SpectrumConfigDialog::SpectrumConfigDialog(SpectrumWidget* spectrum, QWidget* pa
     , m_whiteKeyColour{new ColourButton(tr("White keys") + ":"_L1, true, this)}
     , m_blackKeyColour{new ColourButton(tr("Black keys") + ":"_L1, true, this)}
     , m_background{new BackgroundConfigWidget(this)}
+    , m_gradientOrientation{GradientOrientation::Vertical}
 {
     auto* spectrumGroup    = new QGroupBox(tr("Scale"), this);
     auto* spectrumLayout   = new QGridLayout(spectrumGroup);
@@ -295,6 +297,7 @@ SpectrumConfigDialog::SpectrumConfigDialog(SpectrumWidget* spectrum, QWidget* pa
     m_showTooltip->setToolTip(tr("Show frequency or note and level when hovering over the spectrum"));
     m_fillSpectrum->setToolTip(tr("Fill the spectrum area instead of drawing only the outline"));
     m_interpolate->setToolTip(tr("Smooth low-frequency bands when several bands map to the same FFT bin"));
+    m_clearWhenPaused->setToolTip(tr("Clear the spectrum and peaks when playback is paused."));
     m_barSpacing->setToolTip(tr("Horizontal gap between adjacent bars"));
     m_barSections->setToolTip(tr("Split each bar into this many vertical segments"));
     m_sectionSpacing->setToolTip(tr("Vertical gap between bar segments"));
@@ -309,11 +312,14 @@ SpectrumConfigDialog::SpectrumConfigDialog(SpectrumWidget* spectrum, QWidget* pa
         spinBox->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     }
 
-    for(ColourButton* button : {m_textColour, m_backgroundColour, m_peaksColour, m_horizontalGridColour,
-                                m_verticalGridColour, m_octaveGridColour, m_whiteKeyColour, m_blackKeyColour}) {
+    for(ColourButton* button : {m_textColour, m_peaksColour, m_horizontalGridColour, m_verticalGridColour,
+                                m_octaveGridColour, m_whiteKeyColour, m_blackKeyColour}) {
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
-    m_barGradient->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    m_barGradient->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_barGradient->setSwatchOnly(true);
+    m_backgroundColour->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_backgroundColour->setSwatchOnly(true);
 
     auto* frequencyRange  = new QWidget(this);
     auto* frequencyLayout = new QHBoxLayout(frequencyRange);
@@ -412,6 +418,7 @@ SpectrumConfigDialog::SpectrumConfigDialog(SpectrumWidget* spectrum, QWidget* pa
     displayLayout->addWidget(m_showTooltip);
     displayLayout->addWidget(m_fillSpectrum);
     displayLayout->addWidget(m_interpolate);
+    displayLayout->addWidget(m_clearWhenPaused);
 
     auto* barLayout = new QGridLayout();
 
@@ -439,8 +446,10 @@ SpectrumConfigDialog::SpectrumConfigDialog(SpectrumWidget* spectrum, QWidget* pa
     leftColoursLayout->setContentsMargins({});
     rightColoursLayout->setContentsMargins({});
 
-    ColourButton::alignLabels({m_textColour, m_backgroundColour, m_horizontalGridColour, m_verticalGridColour,
-                               m_octaveGridColour, m_whiteKeyColour, m_blackKeyColour});
+    const int colourLabelWidth = ColourButton::alignLabels({m_textColour, m_horizontalGridColour, m_verticalGridColour,
+                                                            m_octaveGridColour, m_whiteKeyColour, m_blackKeyColour},
+                                                           m_backgroundColour->labelWidthHint());
+    m_backgroundColour->setLabelWidth(colourLabelWidth);
     const int barsLabelWidth = ColourButton::alignLabels({m_peaksColour}, m_barGradientEnabled->sizeHint().width());
     m_barGradientEnabled->setMinimumWidth(barsLabelWidth);
 
@@ -456,11 +465,11 @@ SpectrumConfigDialog::SpectrumConfigDialog(SpectrumWidget* spectrum, QWidget* pa
     leftColoursLayout->addWidget(m_blackKeyColour, 9, 0, 1, 2);
 
     addGridSection(rightColoursLayout, 0, 0, tr("Bars"), this);
-    rightColoursLayout->addWidget(m_barGradientEnabled, 1, 0, Qt::AlignTop);
+    rightColoursLayout->addWidget(m_barGradientEnabled, 1, 0);
     rightColoursLayout->addWidget(m_barGradient, 1, 1);
     rightColoursLayout->addWidget(m_peaksColour, 2, 0, 1, 2);
     QObject::connect(m_barGradientEnabled, &QCheckBox::toggled, m_barGradient, &QWidget::setEnabled);
-    rightColoursLayout->setRowStretch(1, 1);
+    rightColoursLayout->setRowStretch(3, 1);
 
     const int coloursColumnWidth
         = std::max(leftColoursColumn->sizeHint().width(), rightColoursColumn->sizeHint().width());
@@ -547,8 +556,7 @@ SpectrumWidget::ConfigData SpectrumConfigDialog::config() const
         .fftDurationMs       = m_fftDuration->value(),
         .fftSizingMode       = static_cast<FftSizingMode>(m_fftSizingMode->currentData().toInt()),
         .windowFunction      = static_cast<WindowFunction>(m_windowFunction->currentData().toInt()),
-        .gradientOrientation = m_barGradient->orientation() == Qt::Vertical ? GradientOrientation::Vertical
-                                                                            : GradientOrientation::Horizontal,
+        .gradientOrientation = m_gradientOrientation,
         .labelMode           = static_cast<LabelMode>(m_labelMode->currentData().toInt()),
         .drawStyle           = static_cast<DrawStyle>(m_drawStyle->currentData().toInt()),
         .showTopLabels       = m_showTopLabels->isChecked(),
@@ -562,6 +570,7 @@ SpectrumWidget::ConfigData SpectrumConfigDialog::config() const
         .showTooltip         = m_showTooltip->isChecked(),
         .fillSpectrum        = m_fillSpectrum->isChecked(),
         .interpolate         = m_interpolate->isChecked(),
+        .clearWhenPaused     = m_clearWhenPaused->isChecked(),
         .axisFont            = m_axisFont->isChecked() ? m_axisFont->buttonFont().toString() : QString{},
         .colours             = QVariant{},
         .background          = m_background->config(),
@@ -575,9 +584,11 @@ SpectrumWidget::ConfigData SpectrumConfigDialog::config() const
     };
 
     applyColour(m_textColour, Colours::Type::Text);
-    applyColour(m_backgroundColour, Colours::Type::Background);
+    if(m_backgroundColour->isChecked()) {
+        colours.setBackground(m_backgroundColour->value());
+    }
     if(m_barGradientEnabled->isChecked()) {
-        colours.setGradient(m_barGradient->colours());
+        colours.setGradient(m_barGradient->value());
     }
     applyColour(m_peaksColour, Colours::Type::Peaks);
     applyColour(m_horizontalGridColour, Colours::Type::HorizontalGrid);
@@ -595,6 +606,7 @@ SpectrumWidget::ConfigData SpectrumConfigDialog::config() const
 
 void SpectrumConfigDialog::setConfig(const SpectrumWidget::ConfigData& config)
 {
+    m_gradientOrientation = config.gradientOrientation;
     m_background->setConfig(config.background);
     m_bandCount->setValue(config.bandCount);
     m_barSpacing->setValue(config.barSpacing);
@@ -672,6 +684,7 @@ void SpectrumConfigDialog::setConfig(const SpectrumWidget::ConfigData& config)
     m_showTooltip->setChecked(config.showTooltip);
     m_fillSpectrum->setChecked(config.fillSpectrum);
     m_interpolate->setChecked(config.interpolate);
+    m_clearWhenPaused->setChecked(config.clearWhenPaused);
     m_axisFont->setChecked(!config.axisFont.isEmpty());
     m_axisFont->setButtonFont(config.axisFont.isEmpty() ? SpectrumAxisRenderer::defaultAxisFont(widget()->font())
                                                         : fontFromString(config.axisFont));
@@ -686,12 +699,14 @@ void SpectrumConfigDialog::setConfig(const SpectrumWidget::ConfigData& config)
     };
 
     loadColour(m_textColour, Colours::Type::Text);
-    loadColour(m_backgroundColour, Colours::Type::Background);
-    m_barGradientEnabled->setChecked(!colours.customGradient().empty());
-    m_barGradient->setColours(colours.gradient(widget()->palette()));
+    m_backgroundColour->setChecked(colours.customBackground().has_value());
+    m_backgroundColour->setValue(colours.backgroundBrush(), widget()->palette(),
+                                 widget()->palette().currentColorGroup());
+
+    m_barGradientEnabled->setChecked(colours.customGradient().has_value());
+    m_barGradient->setValue(colours.gradient(widget()->palette()), widget()->palette(), QPalette::Active);
     m_barGradient->setEnabled(m_barGradientEnabled->isChecked());
-    m_barGradient->setOrientation(config.gradientOrientation == GradientOrientation::Vertical ? Qt::Vertical
-                                                                                              : Qt::Horizontal);
+
     loadColour(m_peaksColour, Colours::Type::Peaks);
     loadColour(m_horizontalGridColour, Colours::Type::HorizontalGrid);
     loadColour(m_verticalGridColour, Colours::Type::VerticalGrid);
@@ -722,8 +737,8 @@ void SpectrumConfigDialog::mergeExternalConfig(const SpectrumWidget::ConfigData&
                         &SpectrumWidget::ConfigData::showVerticalGrid, &SpectrumWidget::ConfigData::showWhiteKeys,
                         &SpectrumWidget::ConfigData::showBlackKeys, &SpectrumWidget::ConfigData::showTooltip,
                         &SpectrumWidget::ConfigData::fillSpectrum, &SpectrumWidget::ConfigData::interpolate,
-                        &SpectrumWidget::ConfigData::axisFont, &SpectrumWidget::ConfigData::colours,
-                        &SpectrumWidget::ConfigData::background);
+                        &SpectrumWidget::ConfigData::clearWhenPaused, &SpectrumWidget::ConfigData::axisFont,
+                        &SpectrumWidget::ConfigData::colours, &SpectrumWidget::ConfigData::background);
 }
 } // namespace Fooyin::Spectrum
 

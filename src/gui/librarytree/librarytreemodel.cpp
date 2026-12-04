@@ -37,6 +37,7 @@
 #include <gui/scripting/scriptformatter.h>
 #include <gui/trackmimedata.h>
 #include <utils/datastream.h>
+#include <utils/modelutils.h>
 #include <utils/settings/settingsmanager.h>
 #include <utils/utils.h>
 
@@ -324,7 +325,7 @@ public:
     int m_playingTrackId;
     ItemKeyMap m_playingItems;
     int m_rowHeight{0};
-    QColor m_playingColour;
+    std::optional<BrushSource> m_playingBrush;
     std::optional<QFont> m_playingFont;
     ThumbnailSize m_iconSize;
 };
@@ -988,6 +989,11 @@ LibraryTreeModel::~LibraryTreeModel()
 
 void LibraryTreeModel::resetPalette()
 {
+    Utils::recursiveDataChanged(this, {}, {Qt::BackgroundRole, Qt::DecorationRole});
+}
+
+void LibraryTreeModel::refreshText()
+{
     p->m_playingItems.clear();
     p->updatePlayingTitles();
     p->queueRichTitleUpdate(p->m_nodes);
@@ -1000,7 +1006,7 @@ void LibraryTreeModel::setRowHeight(int height)
     Q_EMIT dataUpdated({}, {});
 }
 
-void LibraryTreeModel::setPlayingRowStyle(const QString& font, const QColor& colour)
+void LibraryTreeModel::setPlayingRowStyle(const QString& font, const std::optional<BrushSource>& brush)
 {
     QFont playingFont;
     const auto parsedFont = !font.isEmpty() && playingFont.fromString(font) ? std::optional{playingFont} : std::nullopt;
@@ -1008,7 +1014,7 @@ void LibraryTreeModel::setPlayingRowStyle(const QString& font, const QColor& col
         p->m_playingItems.clear();
         p->updatePlayingTitles();
     }
-    p->m_playingColour = colour;
+    p->m_playingBrush = brush;
     Q_EMIT dataUpdated({}, {},
                        {Qt::FontRole, Qt::BackgroundRole, LibraryTreeItem::RichTitle, LibraryTreeItem::RightRichTitle});
 }
@@ -1105,7 +1111,8 @@ QVariant LibraryTreeModel::data(const QModelIndex& index, int role) const
 
     if(isPlayingTrack) {
         if(role == Qt::BackgroundRole) {
-            return p->m_playingColour.isValid() ? p->m_playingColour : Gui::defaultPlayingRowColour();
+            return QVariant::fromValue(p->m_playingBrush ? *p->m_playingBrush
+                                                         : BrushSource{Gui::defaultPlayingRowColour()});
         }
         if(role == Qt::FontRole && p->m_playingFont) {
             return *p->m_playingFont;

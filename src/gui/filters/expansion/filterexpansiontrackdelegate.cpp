@@ -21,6 +21,7 @@
 
 #include "filterexpansionmodel.h"
 
+#include <gui/guiutils.h>
 #include <gui/widgets/widgetbackground.h>
 
 #include <QAbstractItemView>
@@ -34,10 +35,12 @@ void ExpansionTrackDelegate::paint(QPainter* painter, const QStyleOptionViewItem
 {
     QStyleOptionViewItem opt{option};
     initStyleOption(&opt, index);
+    opt.backgroundBrush = WidgetBackground::itemBackground(index, opt);
     opt.text.clear();
     WidgetBackground::clearDelegateBackground(opt);
 
     WidgetBackground::drawItemBackground(painter, opt);
+    opt = Gui::itemViewPanelTextOption(opt);
 
     if(index.data(Filters::ExpansionTrackModel::SubheaderRole).toBool()
        || index.data(Filters::ExpansionTrackModel::HeaderRole).toBool()) {

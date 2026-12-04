@@ -23,8 +23,8 @@
 
 #include <gui/framerate.h>
 #include <gui/widgets/backgroundconfigwidget.h>
+#include <gui/widgets/brushsourcebutton.h>
 #include <gui/widgets/colourbutton.h>
-#include <gui/widgets/gradienteditor.h>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -50,6 +50,7 @@ VuMeterConfigDialog::VuMeterConfigDialog(VuMeter::VuMeterWidget* vuMeter, QWidge
     , m_falloff{new QSpinBox(this)}
     , m_peakFalloff{new QSpinBox(this)}
     , m_updateFps{new QComboBox(this)}
+    , m_clearWhenPaused{new QCheckBox(tr("Clear when paused"), this)}
     , m_showTopLabels{new QCheckBox(tr("Top labels"), this)}
     , m_showBottomLabels{new QCheckBox(tr("Bottom labels"), this)}
     , m_showLeftLabels{new QCheckBox(tr("Left labels"), this)}
@@ -63,11 +64,11 @@ VuMeterConfigDialog::VuMeterConfigDialog(VuMeter::VuMeterWidget* vuMeter, QWidge
     , m_sectionSpacing{new QSpinBox(this)}
     , m_colourGroup{new QGroupBox(tr("Custom colours"), this)}
     , m_barGradientEnabled{new QCheckBox(tr("Bar gradient") + ":"_L1, this)}
-    , m_bgColour{new ColourButton(tr("Background colour") + ":"_L1, true, this)}
+    , m_bgColour{new BrushSourceButton(tr("Background colour") + u":"_s, true, this, true)}
     , m_peakColour{new ColourButton(tr("Peak colour") + ":"_L1, true, this)}
     , m_legendColour{new ColourButton(tr("Legend colour") + ":"_L1, true, this)}
     , m_gridlinesColour{new ColourButton(tr("Gridlines") + ":"_L1, true, this)}
-    , m_barGradient{new GradientEditor(this)}
+    , m_barGradient{new BrushSourceButton(this, true)}
     , m_background{new BackgroundConfigWidget(this)}
 {
     m_peakHold->setRange(0, 5000);
@@ -80,7 +81,8 @@ VuMeterConfigDialog::VuMeterConfigDialog(VuMeter::VuMeterWidget* vuMeter, QWidge
     m_peakFalloff->setSingleStep(10);
     m_peakFalloff->setSuffix(u" dB/s"_s);
 
-    m_barGradient->setOrientationControlVisible(false);
+    m_barGradient->setSwatchOnly(true);
+    m_bgColour->setSwatchOnly(true);
 
     m_updateFps->setEditable(true);
     m_updateFps->setValidator(new QIntValidator(Gui::FrameRate::minFps(), Gui::FrameRate::maxFps(), m_updateFps));
@@ -90,6 +92,8 @@ VuMeterConfigDialog::VuMeterConfigDialog(VuMeter::VuMeterWidget* vuMeter, QWidge
         m_updateFps->addItem(QString::number(fps), fps);
     }
 
+    m_clearWhenPaused->setToolTip(tr("Clear the meter levels and peaks when playback is paused."));
+
     auto* displayGroup  = new QGroupBox(tr("Display"), this);
     auto* displayLayout = new QGridLayout(displayGroup);
 
@@ -98,6 +102,7 @@ VuMeterConfigDialog::VuMeterConfigDialog(VuMeter::VuMeterWidget* vuMeter, QWidge
     displayLayout->addWidget(m_falloff, row++, 1);
     displayLayout->addWidget(new QLabel(tr("Refresh rate") + ":"_L1, this), row, 0);
     displayLayout->addWidget(m_updateFps, row++, 1);
+    displayLayout->addWidget(m_clearWhenPaused, row++, 0, 1, 2);
     displayLayout->setColumnStretch(2, 1);
 
     auto* axesGroup  = new QGroupBox(tr("Axes"), this);
@@ -150,8 +155,10 @@ VuMeterConfigDialog::VuMeterConfigDialog(VuMeter::VuMeterWidget* vuMeter, QWidge
 
     auto* coloursLayout = new QGridLayout(m_colourGroup);
 
-    const int colourLabelWidth = ColourButton::alignLabels(
-        {m_bgColour, m_peakColour, m_legendColour, m_gridlinesColour}, m_barGradientEnabled->sizeHint().width());
+    const int colourLabelWidth
+        = ColourButton::alignLabels({m_peakColour, m_legendColour, m_gridlinesColour},
+                                    std::max(m_bgColour->labelWidthHint(), m_barGradientEnabled->sizeHint().width()));
+    m_bgColour->setLabelWidth(colourLabelWidth);
     m_barGradientEnabled->setMinimumWidth(colourLabelWidth);
 
     row = 0;
@@ -159,8 +166,8 @@ VuMeterConfigDialog::VuMeterConfigDialog(VuMeter::VuMeterWidget* vuMeter, QWidge
     coloursLayout->addWidget(m_peakColour, row++, 0, 1, 3);
     coloursLayout->addWidget(m_legendColour, row++, 0, 1, 3);
     coloursLayout->addWidget(m_gridlinesColour, row++, 0, 1, 3);
-    coloursLayout->addWidget(m_barGradientEnabled, row, 0, Qt::AlignTop);
-    coloursLayout->addWidget(m_barGradient, row++, 1);
+    coloursLayout->addWidget(m_barGradientEnabled, row, 0);
+    coloursLayout->addWidget(m_barGradient, row++, 1, 1, 2);
     coloursLayout->setColumnStretch(2, 1);
 
     QObject::connect(m_barGradientEnabled, &QCheckBox::toggled, m_barGradient, &QWidget::setEnabled);
@@ -218,13 +225,14 @@ VuMeterWidget::ConfigData VuMeterConfigDialog::config() const
         .barSpacing            = m_barSpacing->value(),
         .barSections           = m_barSections->value(),
         .sectionSpacing        = m_sectionSpacing->value(),
+        .clearWhenPaused       = m_clearWhenPaused->isChecked(),
         .meterColours          = QVariant{},
         .background            = m_background->config(),
     };
 
     Colours colours;
     if(m_bgColour->isChecked()) {
-        colours.setColour(Colours::Type::Background, m_bgColour->colour());
+        colours.background = m_bgColour->value();
     }
     if(m_peakColour->isChecked()) {
         colours.setColour(Colours::Type::Peak, m_peakColour->colour());
@@ -236,7 +244,7 @@ VuMeterWidget::ConfigData VuMeterConfigDialog::config() const
         colours.setColour(Colours::Type::Gridlines, m_gridlinesColour->colour());
     }
     if(m_barGradientEnabled->isChecked()) {
-        colours.setGradient(m_barGradient->colours());
+        colours.setGradient(m_barGradient->value());
     }
     if(!colours.isEmpty()) {
         config.meterColours = QVariant::fromValue(colours);
@@ -270,23 +278,23 @@ void VuMeterConfigDialog::setConfig(const VuMeterWidget::ConfigData& config)
     m_barSpacing->setValue(config.barSpacing);
     m_barSections->setValue(config.barSections);
     m_sectionSpacing->setValue(config.sectionSpacing);
+    m_clearWhenPaused->setChecked(config.clearWhenPaused);
 
     const bool customColours = config.meterColours.isValid() && config.meterColours.canConvert<Colours>()
                             && !config.meterColours.value<Colours>().isEmpty();
     const Colours colours    = customColours ? config.meterColours.value<Colours>() : Colours{};
 
-    m_bgColour->setChecked(colours.hasOverride(Colours::Type::Background));
-    m_bgColour->setColour(colours.colour(Colours::Type::Background, palette()));
+    m_bgColour->setChecked(colours.background.has_value());
+    m_bgColour->setValue(colours.backgroundBrush(), widget()->palette(), widget()->palette().currentColorGroup());
     m_peakColour->setChecked(colours.hasOverride(Colours::Type::Peak));
     m_peakColour->setColour(colours.colour(Colours::Type::Peak, palette()));
     m_legendColour->setChecked(colours.hasOverride(Colours::Type::Legend));
     m_legendColour->setColour(colours.colour(Colours::Type::Legend, palette()));
     m_gridlinesColour->setChecked(colours.hasOverride(Colours::Type::Gridlines));
     m_gridlinesColour->setColour(colours.colour(Colours::Type::Gridlines, palette()));
-    m_barGradientEnabled->setChecked(!colours.customGradient().empty());
-    m_barGradient->setColours(colours.gradient(palette()));
+    m_barGradientEnabled->setChecked(colours.customGradient().has_value());
+    m_barGradient->setValue(colours.gradient(), widget()->palette(), QPalette::Active);
     m_barGradient->setEnabled(m_barGradientEnabled->isChecked());
-    m_barGradient->setOrientation(widget()->orientation());
 }
 
 void VuMeterConfigDialog::mergeExternalConfig(const VuMeterWidget::ConfigData& previous,
@@ -300,6 +308,7 @@ void VuMeterConfigDialog::mergeExternalConfig(const VuMeterWidget::ConfigData& p
                         &VuMeterWidget::ConfigData::updateFps, &VuMeterWidget::ConfigData::channelSpacing,
                         &VuMeterWidget::ConfigData::barSize, &VuMeterWidget::ConfigData::barSpacing,
                         &VuMeterWidget::ConfigData::barSections, &VuMeterWidget::ConfigData::sectionSpacing,
-                        &VuMeterWidget::ConfigData::meterColours, &VuMeterWidget::ConfigData::background);
+                        &VuMeterWidget::ConfigData::clearWhenPaused, &VuMeterWidget::ConfigData::meterColours,
+                        &VuMeterWidget::ConfigData::background);
 }
 } // namespace Fooyin::VuMeter
