@@ -122,17 +122,25 @@ public:
 
     //! Shows the percentage change from @p previous to @p current next to the figure.
     void setDelta(qint64 current, qint64 previous);
+    //! Wraps the value over as many lines as it needs, rather than eliding it when it's too wide.
+    void setWordWrap(bool wrap);
 
     [[nodiscard]] QSize sizeHint() const override;
     [[nodiscard]] QSize minimumSizeHint() const override;
+    [[nodiscard]] bool hasHeightForWidth() const override;
+    [[nodiscard]] int heightForWidth(int width) const override;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
+    //! The height of the value, which is more than a line when it's wrapped.
+    [[nodiscard]] qreal valueHeight(int width) const;
+
     QString m_value;
     QString m_label;
     std::optional<double> m_delta;
+    bool m_wordWrap{false};
 };
 
 //! A row of mutually exclusive toggle buttons.

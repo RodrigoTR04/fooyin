@@ -24,6 +24,9 @@
 #include "statscharts.h"
 #include "statswidgets.h"
 
+#include <gui/guisettings.h>
+#include <utils/settings/settingsmanager.h>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QEvent>
@@ -143,9 +146,10 @@ RowListWidget* rowList(std::vector<RowListWidget::Row> rows, StatsArt* art, QWid
 }
 } // namespace
 
-YearInReviewDialog::YearInReviewDialog(StatisticsService* service, QWidget* parent)
+YearInReviewDialog::YearInReviewDialog(StatisticsService* service, SettingsManager* settings, QWidget* parent)
     : QDialog{parent}
     , m_service{service}
+    , m_settings{settings}
     , m_art{service->art()}
     , m_years{new ChipBar(this)}
     , m_exportButton{new QToolButton(this)}
@@ -221,7 +225,15 @@ YearInReviewDialog::YearInReviewDialog(StatisticsService* service, QWidget* pare
     QObject::connect(m_service, &StatisticsService::historyChanged, m_reloadTimer, qOverload<>(&QTimer::start));
     QObject::connect(m_reloadTimer, &QTimer::timeout, this, &YearInReviewDialog::reloadSummary);
 
+    m_settings->subscribe<Settings::Gui::ListenTimeUnit>(this, [this]() { m_reloadTimer->start(); });
+
     loadSummary();
+}
+
+ListenTimeUnit YearInReviewDialog::listenTimeUnit() const
+{
+    return static_cast<ListenTimeUnit>(
+        std::clamp(m_settings->value<Settings::Gui::ListenTimeUnit>(), 0, static_cast<int>(ListenTimeUnit::Minutes)));
 }
 
 void YearInReviewDialog::showYear(int year)
@@ -540,7 +552,8 @@ QWidget* YearInReviewDialog::introPage(int year, const PlayHistoryStats& stats)
     layout->addSpacing(8);
 
     layout->addWidget(new BigStat(number(stats.totalListens), tr("Total listens"), content));
-    layout->addWidget(new BigStat(u"≈ "_s + formatListenTime(stats.listenSeconds), tr("Total listen time"), content));
+    layout->addWidget(
+        new BigStat(formatListenTime(stats.listenSeconds, listenTimeUnit()), tr("Total listen time"), content));
     layout->addWidget(new BigStat(daysText(stats.daysWithListens), tr("Days"), content));
     layout->addWidget(new BigStat(number(stats.uniqueTracks), tr("Tracks"), content));
     return content;
@@ -861,9 +874,9 @@ QWidget* YearInReviewDialog::summaryPage(int year, const PlayHistoryStats& stats
     const auto& genres  = stats.category(Category::Genre).top;
     const auto& albums  = stats.category(Category::Album).top;
 
-    layout->addLayout(
-        statRow(new BigStat(number(stats.totalListens), tr("Total listens"), content),
-                new BigStat(u"≈ "_s + formatListenTime(stats.listenSeconds), tr("Total listen time"), content)));
+    layout->addLayout(statRow(
+        new BigStat(number(stats.totalListens), tr("Total listens"), content),
+        new BigStat(formatListenTime(stats.listenSeconds, listenTimeUnit()), tr("Total listen time"), content)));
 
     QWidget* topCategory = nullptr;
     if(!genres.empty()) {
@@ -875,8 +888,9 @@ QWidget* YearInReviewDialog::summaryPage(int year, const PlayHistoryStats& stats
     else {
         topCategory = new BigStat(number(stats.uniqueTracks), tr("Tracks"), content);
     }
-    layout->addLayout(statRow(new BigStat(artists.empty() ? QString{} : artists.front().key, tr("Top artist"), content),
-                              topCategory));
+    auto* topArtist = new BigStat(artists.empty() ? QString{} : artists.front().key, tr("Top artist"), content);
+    topArtist->setWordWrap(true);
+    layout->addLayout(statRow(topArtist, topCategory));
     layout->addLayout(statRow(
         new BigStat(daysText(stats.daysWithListens), tr("Days"), content),
         new BigStat(daysText(stats.longestStreak ? stats.longestStreak->days : 0), tr("Longest streak"), content)));
@@ -889,8 +903,10 @@ QWidget* YearInReviewDialog::summaryPage(int year, const PlayHistoryStats& stats
         listens->setDelta(stats.totalListens, previous->totalListens);
 
         const auto& previousArtists = previous->category(Category::Artist).top;
-        layout->addLayout(statRow(listens, new BigStat(previousArtists.empty() ? u"–"_s : previousArtists.front().key,
-                                                       tr("Top artist"), content)));
+        auto* previousTopArtist
+            = new BigStat(previousArtists.empty() ? u"–"_s : previousArtists.front().key, tr("Top artist"), content);
+        previousTopArtist->setWordWrap(true);
+        layout->addLayout(statRow(listens, previousTopArtist));
     }
     return content;
 }

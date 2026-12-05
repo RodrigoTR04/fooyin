@@ -21,6 +21,7 @@
 
 #include <core/playhistory/playhistory.h>
 #include <core/playhistory/playhistorystats.h>
+#include <gui/guisettings.h>
 
 #include <QColor>
 #include <QDialog>
@@ -34,6 +35,7 @@ class QToolButton;
 class QVBoxLayout;
 
 namespace Fooyin {
+class SettingsManager;
 class StatisticsService;
 class StatsArt;
 
@@ -52,7 +54,7 @@ class YearInReviewDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit YearInReviewDialog(StatisticsService* service, QWidget* parent = nullptr);
+    explicit YearInReviewDialog(StatisticsService* service, SettingsManager* settings, QWidget* parent = nullptr);
 
     //! Shows @p year, or the latest year with listens when it isn't a year in the history.
     void showYear(int year);
@@ -79,6 +81,7 @@ private:
     void exportCurrent();
     void exportAll();
     [[nodiscard]] QPixmap grabPage(int index);
+    [[nodiscard]] ListenTimeUnit listenTimeUnit() const;
 
     QWidget* introPage(int year, const PlayHistoryStats& stats);
     QWidget* topTracksPage(const PlayHistoryStats& stats);
@@ -93,6 +96,7 @@ private:
     QWidget* summaryPage(int year, const PlayHistoryStats& stats, const std::optional<PlayHistoryStats>& previous);
 
     StatisticsService* m_service;
+    SettingsManager* m_settings;
     StatsArt* m_art;
 
     Stats::ChipBar* m_years;

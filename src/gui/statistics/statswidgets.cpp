@@ -34,6 +34,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QSpacerItem>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QTime>
 #include <QVBoxLayout>
 #include <QWidgetItem>
@@ -64,6 +66,25 @@ QFont scaled(QFont font, qreal factor, bool bold = false)
     }
     font.setBold(bold);
     return font;
+}
+
+//! Breaks @p layout into lines of at most @p width, at spaces where it can and within a word where it can't.
+//! Returns the height of the lines.
+qreal wrapLines(QTextLayout& layout, qreal width)
+{
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    layout.setTextOption(option);
+
+    qreal height{0};
+    layout.beginLayout();
+    for(QTextLine line = layout.createLine(); line.isValid(); line = layout.createLine()) {
+        line.setLineWidth(width);
+        line.setPosition({0, height});
+        height += line.height();
+    }
+    layout.endLayout();
+    return height;
 }
 } // namespace
 
@@ -346,6 +367,15 @@ void BigStat::setDelta(qint64 current, qint64 previous)
     update();
 }
 
+void BigStat::setWordWrap(bool wrap)
+{
+    m_wordWrap = wrap;
+    // A fixed height would stop the layout giving it the extra lines
+    setSizePolicy(QSizePolicy::Expanding, wrap ? QSizePolicy::Preferred : QSizePolicy::Fixed);
+    updateGeometry();
+    update();
+}
+
 QSize BigStat::sizeHint() const
 {
     return {140, QFontMetrics{scaled(font(), 2.2, true)}.height() + QFontMetrics{scaled(font(), 1.0)}.height() + 2};
@@ -354,6 +384,27 @@ QSize BigStat::sizeHint() const
 QSize BigStat::minimumSizeHint() const
 {
     return {60, sizeHint().height()};
+}
+
+bool BigStat::hasHeightForWidth() const
+{
+    return m_wordWrap;
+}
+
+int BigStat::heightForWidth(int width) const
+{
+    return static_cast<int>(std::ceil(valueHeight(width))) + QFontMetrics{scaled(font(), 1.0)}.height() + 2;
+}
+
+qreal BigStat::valueHeight(int width) const
+{
+    const QFontMetricsF metrics{scaled(font(), 2.2, true)};
+    if(!m_wordWrap) {
+        return metrics.height();
+    }
+
+    QTextLayout layout{m_value, scaled(font(), 2.2, true)};
+    return std::max(metrics.height(), wrapLines(layout, std::max(1, width)));
 }
 
 void BigStat::paintEvent(QPaintEvent* /*event*/)
@@ -366,10 +417,19 @@ void BigStat::paintEvent(QPaintEvent* /*event*/)
     const QFontMetricsF valueMetrics{valueFont};
     const QFontMetricsF labelMetrics{labelFont};
 
+    const qreal valueHeight = this->valueHeight(width());
+
     painter.setFont(valueFont);
     painter.setPen(colours.text);
-    painter.drawText(QRectF{0, 0, static_cast<qreal>(width()), valueMetrics.height()}, Qt::AlignLeft | Qt::AlignVCenter,
-                     valueMetrics.elidedText(m_value, Qt::ElideRight, width()));
+    if(m_wordWrap) {
+        QTextLayout layout{m_value, valueFont};
+        wrapLines(layout, width());
+        layout.draw(&painter, QPointF{0, 0});
+    }
+    else {
+        painter.drawText(QRectF{0, 0, static_cast<qreal>(width()), valueMetrics.height()},
+                         Qt::AlignLeft | Qt::AlignVCenter, valueMetrics.elidedText(m_value, Qt::ElideRight, width()));
+    }
 
     if(m_delta) {
         const int percent = static_cast<int>(std::lround(*m_delta));
@@ -383,7 +443,7 @@ void BigStat::paintEvent(QPaintEvent* /*event*/)
 
     painter.setFont(labelFont);
     painter.setPen(colours.textMuted);
-    painter.drawText(QRectF{0, valueMetrics.height() + 2, static_cast<qreal>(width()), labelMetrics.height()},
+    painter.drawText(QRectF{0, valueHeight + 2, static_cast<qreal>(width()), labelMetrics.height()},
                      Qt::AlignLeft | Qt::AlignVCenter, labelMetrics.elidedText(m_label, Qt::ElideRight, width()));
 }
 
