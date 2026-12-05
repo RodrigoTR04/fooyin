@@ -121,7 +121,7 @@ void StatisticsMenu::showDevices()
 void StatisticsMenu::showYearInReview(int year)
 {
     if(!m_yearDialog) {
-        m_yearDialog = new YearInReviewDialog(m_service, Utils::getMainWindow());
+        m_yearDialog = new YearInReviewDialog(m_service, m_settings, Utils::getMainWindow());
         m_yearDialog->setAttribute(Qt::WA_DeleteOnClose);
     }
 

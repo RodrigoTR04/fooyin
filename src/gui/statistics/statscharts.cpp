@@ -1537,7 +1537,8 @@ void SmoothCurveChart::paintEvent(QPaintEvent* /*event*/)
         points.push_back(pointAt(i, plot, maxValue));
     }
 
-    // Monotone cubic interpolation, so the curve is smooth without dipping below the baseline or overshooting a peak
+    // Catmull-Rom spline, which rounds the peaks and troughs rather than flattening them. The control points are kept
+    // within the plot so the curve can't dip below the baseline or rise above the top.
     const size_t count = points.size();
     std::vector<double> tangents(count, 0.0);
     if(count > 1) {
@@ -1549,19 +1550,7 @@ void SmoothCurveChart::paintEvent(QPaintEvent* /*event*/)
         tangents.front() = slopes.front();
         tangents.back()  = slopes.back();
         for(size_t i{1}; i + 1 < count; ++i) {
-            tangents[i] = slopes[i - 1] * slopes[i] <= 0.0 ? 0.0 : (slopes[i - 1] + slopes[i]) / 2.0;
-        }
-        for(size_t i{0}; i + 1 < count; ++i) {
-            if(slopes[i] == 0.0) {
-                tangents[i] = tangents[i + 1] = 0.0;
-                continue;
-            }
-            const double a = tangents[i] / slopes[i];
-            const double b = tangents[i + 1] / slopes[i];
-            if(const double h = std::hypot(a, b); h > 3.0) {
-                tangents[i]     = 3.0 * a / h * slopes[i];
-                tangents[i + 1] = 3.0 * b / h * slopes[i];
-            }
+            tangents[i] = (slopes[i - 1] + slopes[i]) / 2.0;
         }
     }
 
@@ -1569,8 +1558,11 @@ void SmoothCurveChart::paintEvent(QPaintEvent* /*event*/)
     curve.moveTo(points.front());
     for(size_t i{0}; i + 1 < count; ++i) {
         const qreal dx = (points[i + 1].x() - points[i].x()) / 3.0;
-        curve.cubicTo(QPointF{points[i].x() + dx, points[i].y() + tangents[i] * dx},
-                      QPointF{points[i + 1].x() - dx, points[i + 1].y() - tangents[i + 1] * dx}, points[i + 1]);
+        curve.cubicTo(
+            QPointF{points[i].x() + dx, std::clamp(points[i].y() + tangents[i] * dx, plot.top(), plot.bottom())},
+            QPointF{points[i + 1].x() - dx,
+                    std::clamp(points[i + 1].y() - tangents[i + 1] * dx, plot.top(), plot.bottom())},
+            points[i + 1]);
     }
 
     painter.save();
