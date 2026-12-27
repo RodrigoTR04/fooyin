@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/librarybrowser">
+        <file alias="Archivo.ttf">fonts/Archivo.ttf</file>
+    </qresource>
+</RCC>

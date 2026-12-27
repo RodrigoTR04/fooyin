@@ -41,6 +41,7 @@ public:
 Q_SIGNALS:
     void requestSearch(const QString& search);
     void requestQuickSearch();
+    void requestLibraryBrowser();
 
 private:
     void removeUnavailbleTracks();

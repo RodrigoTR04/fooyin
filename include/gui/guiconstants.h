@@ -203,6 +203,7 @@ constexpr auto FocusSearchBar            = "View.FocusSearchBar";
 constexpr auto QuickSearch               = "Library.QuickSearch";
 constexpr auto SearchLibrary             = "Library.SearchLibrary";
 constexpr auto Statistics                = "Library.Statistics";
+constexpr auto LibraryBrowser            = "Library.Browser";
 constexpr auto Refresh                   = "Library.Refresh";
 constexpr auto Rescan                    = "Library.Rescan";
 constexpr auto Stop                      = "Playback.Stop";

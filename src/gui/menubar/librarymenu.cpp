@@ -185,6 +185,14 @@ LibraryMenu::LibraryMenu(Application* core, ActionManager* actionManager, QObjec
                                                     tr("%Ln track(s) removed", "", summary.removed)));
                      });
 
+    auto* browser = new QAction(tr("&Music Library"), this);
+    browser->setStatusTip(tr("Browse albums, artists and tracks, and see an overview of the library"));
+    auto* browserCmd = actionManager->registerAction(browser, Constants::Actions::LibraryBrowser);
+    browserCmd->setCategories(libraryCategory);
+    QObject::connect(browser, &QAction::triggered, this, &LibraryMenu::requestLibraryBrowser);
+
+    libraryMenu->addAction(browserCmd);
+    libraryMenu->addSeparator();
     libraryMenu->addAction(refreshLibraryCmd);
     libraryMenu->addAction(rescanLibraryCmd);
     libraryMenu->addAction(cancelScan);
