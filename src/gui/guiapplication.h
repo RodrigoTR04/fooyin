@@ -60,6 +60,7 @@ class GuiStyleProvider;
 class EditMenu;
 class FileMenu;
 class HelpMenu;
+class LibraryBrowserWindow;
 class LibraryMenu;
 class LogWidget;
 class MainMenuBar;
@@ -195,6 +196,7 @@ private:
     void showScriptEditor();
     void showSearchPlaylistDialog();
     void showSearchLibraryDialog(const QString& search = {});
+    void showLibraryBrowser();
     void showPlaybackQueue();
     void showPlaylistManager();
     bool focusIntegratedPlaylistSearch() const;
@@ -265,6 +267,7 @@ private:
     GuiPluginContext m_guiPluginContext;
 
     std::unique_ptr<LogWidget> m_logWidget;
+    QPointer<LibraryBrowserWindow> m_libraryBrowser;
     QPointer<QueueViewer> m_playbackQueueWidget;
     QPointer<PlaylistManagerWidget> m_playlistManagerWidget;
     Widgets* m_widgets;

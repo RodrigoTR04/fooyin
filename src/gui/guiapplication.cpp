@@ -32,6 +32,7 @@
 #include "dialog/searchdialog.h"
 #include "filters/filterscripting.h"
 #include "internalguisettings.h"
+#include "librarybrowser/librarybrowserwindow.h"
 #include "logging/logwidget.h"
 #include "mainwindow.h"
 #include "menubar/editmenu.h"
@@ -882,6 +883,7 @@ void GuiApplication::setupConnections()
     QObject::connect(m_editMenu, &EditMenu::requestSearch, this, &GuiApplication::showSearchPlaylistDialog);
     QObject::connect(m_libraryMenu, &LibraryMenu::requestSearch, this, &GuiApplication::showSearchLibraryDialog);
     QObject::connect(m_libraryMenu, &LibraryMenu::requestQuickSearch, this, &GuiApplication::showQuickSearch);
+    QObject::connect(m_libraryMenu, &LibraryMenu::requestLibraryBrowser, this, &GuiApplication::showLibraryBrowser);
     QObject::connect(m_viewMenu, &ViewMenu::openQuickSetup, this, &GuiApplication::showQuickSetup);
     QObject::connect(m_viewMenu, &ViewMenu::openPlaybackQueue, this, &GuiApplication::showPlaybackQueue);
     QObject::connect(m_viewMenu, &ViewMenu::openPlaylistManager, this, &GuiApplication::showPlaylistManager);
@@ -2232,6 +2234,18 @@ void GuiApplication::showSearchLibraryDialog(const QString& searchText)
     }
 
     search->show();
+}
+
+void GuiApplication::showLibraryBrowser()
+{
+    // Kept when it's closed, so that it opens at once the next time
+    if(!m_libraryBrowser) {
+        m_libraryBrowser = new LibraryBrowserWindow(m_library, m_core->libraryManager(), m_core->audioLoader(),
+                                                    m_selectionController.get(), m_settings, m_mainWindow.get());
+    }
+    m_libraryBrowser->show();
+    m_libraryBrowser->raise();
+    m_libraryBrowser->activateWindow();
 }
 
 void GuiApplication::showPlaybackQueue()

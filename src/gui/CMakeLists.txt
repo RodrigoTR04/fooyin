@@ -317,6 +317,24 @@ set(SOURCES
     layout/layoututils.h
     layout/widgetpalette.cpp
     layout/widgetpalette.h
+    librarybrowser/browserheader.cpp
+    librarybrowser/browserheader.h
+    librarybrowser/browserlibrary.cpp
+    librarybrowser/browserlibrary.h
+    librarybrowser/browserpages.cpp
+    librarybrowser/browserpages.h
+    librarybrowser/browserpane.cpp
+    librarybrowser/browserpane.h
+    librarybrowser/browsersheet.cpp
+    librarybrowser/browsersheet.h
+    librarybrowser/browserstyle.cpp
+    librarybrowser/browserstyle.h
+    librarybrowser/coverindex.cpp
+    librarybrowser/coverindex.h
+    librarybrowser/coverstore.cpp
+    librarybrowser/coverstore.h
+    librarybrowser/librarybrowserwindow.cpp
+    librarybrowser/librarybrowserwindow.h
     librarytree/librarytreeconfigwidget.cpp
     librarytree/librarytreeconfigwidget.h
     librarytree/librarytreecontroller.cpp
